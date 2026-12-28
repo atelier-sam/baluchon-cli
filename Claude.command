@@ -668,9 +668,11 @@ do_partir() {
 # doit effacer les connexions comme « Quitter ». quit_wizard désarme ce piège et
 # fait sa propre purge, qui affiche le résultat. Les sous-shells ( ) et $( ) ne
 # reçoivent pas ces pièges (bash les réinitialise).
+# Vide : tous les comptes (le menu). Une commande directe n'efface que le sien, sinon elle couperait une autre fenêtre.
+INVITE_COMPTE=""
 guest_purge_on_close() {
   trap - EXIT HUP TERM
-  cc_purge_sessions >/dev/null 2>&1 || true
+  cc_purge_sessions "$INVITE_COMPTE" >/dev/null 2>&1 || true
 }
 # Filet pour ce que les pièges ne voient pas (SIGKILL, fenêtre tuée par
 # l'OS) : un guetteur détaché, sourd à SIGHUP, efface dès que le wizard n'existe
@@ -680,7 +682,7 @@ guest_watchdog() {
   local wpid=$$
   ( trap '' HUP INT TERM
     while kill -0 "$wpid" 2>/dev/null; do sleep 2; done
-    cc_purge_sessions ) </dev/null >/dev/null 2>&1 &
+    cc_purge_sessions "$INVITE_COMPTE" ) </dev/null >/dev/null 2>&1 &
   INVITE_GUET=$!
 }
 invite_armer() {
@@ -699,10 +701,10 @@ invite_desarmer() {
 invite_effacer() {
   local rc=0
   [ "$(host_trust)" = guest ] || return 0
-  cc_purge_sessions >/dev/null || rc=$?
+  cc_purge_sessions "$INVITE_COMPTE" >/dev/null || rc=$?
   invite_desarmer
   case "$rc" in
-    0) echo "Connexions Claude effacées de cet ordinateur." >&2 ;;
+    0) echo "Connexion du compte « $INVITE_COMPTE » effacée de cet ordinateur." >&2 ;;
     2) echo "Une session Claude est encore ouverte ici : ferme-la, puis ouvre baluchon et choisis Quitter pour tout effacer." >&2 ;;
     *) echo "Effacement INCOMPLET des connexions : ouvre baluchon et choisis Quitter avant de partir." >&2 ;;
   esac
@@ -826,6 +828,7 @@ AIDE
       cc_ensure_binary
       # Ctrl+C appartient à Claude ; ce script doit lui survivre pour effacer chez un invité.
       trap '' INT
+      INVITE_COMPTE="$p"
       invite_armer
       local rc=0
       launch "$cmd" "$p" "$@" || rc=$?

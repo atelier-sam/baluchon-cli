@@ -64,6 +64,8 @@ Tape `baluchon` pour ouvrir le menu. Les mêmes commandes fonctionnent avec `ccp
 Après `lancer` ou `ici`, sépare les arguments de Claude avec `--`, par exemple
 `baluchon lancer travail -- -p "Résume ce dossier"`. La commande rend le code de sortie de Claude.
 
+Sur l’ordinateur de quelqu’un d’autre, `lancer` efface la connexion du compte utilisé dès que Claude se ferme.
+
 ## Autorisations
 
 Dans le menu, choisis **Autorisations** ou tape l’une de ces commandes.

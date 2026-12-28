@@ -5,6 +5,7 @@
 - Lance un compte et consulte ses quotas depuis le terminal. Tape `baluchon aide` pour voir les commandes.
 - Sur ton ordinateur, `baluchon ici` ouvre Claude avec ta session habituelle.
 - Choisis quand Claude doit te demander la permission. Les installations existantes gardent leur fonctionnement.
+- Sur l’ordinateur de quelqu’un d’autre, la connexion utilisée par une commande est effacée dès que Claude se ferme.
 - Les liens d’installation et de mise à jour pointent vers le dépôt renommé.
 
 ## 3.1.10

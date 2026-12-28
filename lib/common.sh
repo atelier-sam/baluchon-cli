@@ -1016,8 +1016,9 @@ cc_trousseau_pret() { # cc_trousseau_pret <services, un par ligne>
 # encore vivant pourrait réécrire des identifiants (code 11 du noyau) ; 3 = les fichiers
 # sont traités mais le Trousseau a refusé une suppression (verrouillé ?) : des sessions
 # y restent, et ce code prime sur 1 ; 1 = autre échec.
+# Avec un nom de compte en argument : ce compte seulement (une autre fenêtre peut se servir des autres).
 cc_purge_sessions() {
-  local core_rc=0
+  local core_rc=0 seul="${1:-}"
   # Jamais sur une racine douteuse, ni à travers un lien : le noyau et le repli ci-dessous suivraient
   # `config` où qu'il mène (voir cc_racine_sure et cc_wipe).
   cc_racine_sure || { cc_warn "Racine d'effacement refusée ($ROOT) : rien n'est effacé."; return 1; }
@@ -1029,11 +1030,12 @@ cc_purge_sessions() {
     # dit chaque lien (config/<nom> est un lien symbolique…) ; le code retour n'est plus 0.
     rc=1
   else
-    ccp_core accounts purge >/dev/null 2>&1 || core_rc=$?
+    ccp_core accounts purge ${seul:+"$seul"} >/dev/null 2>&1 || core_rc=$?
     case "$core_rc" in 0) return 0 ;; 11) return 2 ;; esac
   fi
   for d in "$ROOT"/config/*/; do
     [ -d "$d" ] || continue; cfg="${d%/}"
+    [ -z "$seul" ] || [ "${cfg##*/}" = "$seul" ] || continue
     # Un profil qui est un lien mène hors de la racine : on ne le suit pas, et on le dit par le code retour.
     if [ -L "$cfg" ]; then cc_warn "config/${cfg##*/} est un lien symbolique : non suivi, ses sessions ne sont pas effacées."; rc=1; continue; fi
     if [ "${CC_OS:-}" = darwin ]; then
