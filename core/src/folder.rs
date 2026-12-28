@@ -91,27 +91,73 @@ fn links_file(root: &Root) -> PathBuf {
     root.profiles_dir().join(".dossiers")
 }
 
-fn load(root: &Root) -> Result<Vec<Link>> {
-    let text = match std::fs::read_to_string(links_file(root)) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+/// Les liens, et ce qu'il faut dire à la personne si la liste était abîmée : elle est alors mise de
+/// côté (jamais détruite) et les lignes encore bonnes sont réécrites.
+fn load(root: &Root) -> Result<(Vec<Link>, Option<String>)> {
+    let file = links_file(root);
+    let bytes = match std::fs::read(&file) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((Vec::new(), None)),
         // WHY une erreur et pas « aucun lien » : réécrire ensuite effacerait tous les liens.
         Err(e) => {
             return Err(CcpError::Internal(format!(
-                "liste des dossiers illisible : {e}"
+                "liste des dossiers liés illisible ({}) : {e}",
+                file.display()
             )))
         }
     };
-    Ok(text
-        .lines()
-        .filter_map(|l| {
-            let (account, path) = l.split_once('\t')?;
-            (!account.is_empty() && !path.is_empty()).then(|| Link {
+    let mut links = Vec::new();
+    let mut broken = false;
+    for line in bytes.split(|b| *b == b'\n') {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        if line.is_empty() {
+            continue;
+        }
+        match std::str::from_utf8(line)
+            .ok()
+            .and_then(|l| l.split_once('\t'))
+        {
+            Some((account, path)) if !account.is_empty() && !path.is_empty() => links.push(Link {
                 account: account.to_string(),
                 path: path.to_string(),
-            })
+            }),
+            _ => broken = true,
+        }
+    }
+    if !broken {
+        return Ok((links, None));
+    }
+    let aside = set_aside(root, &file).map_err(|e| {
+        CcpError::Internal(format!(
+            "liste des dossiers liés abîmée ({}), impossible à mettre de côté : {e}",
+            file.display()
+        ))
+    })?;
+    if !links.is_empty() {
+        save(root, &links)?;
+    }
+    let note = format!(
+        "La liste des dossiers liés ({}) était abîmée : mise de côté dans {}.",
+        baluchon_texte::assainir(&file.display().to_string(), 300),
+        baluchon_texte::assainir(&aside.display().to_string(), 300)
+    );
+    Ok((links, Some(note)))
+}
+
+/// Renomme sous un nom libre : une liste déjà mise de côté n'est jamais écrasée.
+fn set_aside(root: &Root, file: &Path) -> std::io::Result<PathBuf> {
+    if root.profiles_dir_is_link() {
+        return Err(std::io::Error::other("config est un lien symbolique"));
+    }
+    let free = (1..1000)
+        .map(|n| match n {
+            1 => file.with_file_name(".dossiers.abime"),
+            n => file.with_file_name(format!(".dossiers.abime-{n}")),
         })
-        .collect())
+        .find(|p| std::fs::symlink_metadata(p).is_err())
+        .ok_or_else(|| std::io::Error::other("trop de listes déjà mises de côté"))?;
+    std::fs::rename(file, &free)?;
+    Ok(free)
 }
 
 fn save(root: &Root, links: &[Link]) -> Result<()> {
@@ -159,7 +205,17 @@ pub fn pick(
             return Ok((Some(v), lines));
         }
     }
-    let links = load(root)?;
+    // Une liste illisible ne doit pas empêcher de lancer : on le dit et on suit l'ordre normal.
+    let links = match load(root) {
+        Ok((links, note)) => {
+            lines.extend(note);
+            links
+        }
+        Err(e) => {
+            lines.push(e.to_string());
+            Vec::new()
+        }
+    };
     if let Some((i, exact)) = covering(&links, dir) {
         let l = &links[i];
         if known.contains(&l.account) {
@@ -212,6 +268,13 @@ pub fn run(env: &Env, ext: &Arc<dyn Extension>, root: &Root, cmd: FolderCmd) -> 
         }
     };
     let clean = |s: &str| baluchon_texte::assainir(s, 400);
+    let read = || -> Result<Vec<Link>> {
+        let (links, note) = load(root)?;
+        if let Some(n) = note {
+            eprintln!("{n}");
+        }
+        Ok(links)
+    };
     match cmd {
         FolderCmd::Pick => {
             let (account, lines) = pick(env, ext, root, &current_dir()?)?;
@@ -224,7 +287,7 @@ pub fn run(env: &Env, ext: &Arc<dyn Extension>, root: &Root, cmd: FolderCmd) -> 
             out(&s)?;
         }
         FolderCmd::Show => {
-            let links = load(root)?;
+            let links = read()?;
             match covering(&links, &current_dir()?) {
                 Some((i, exact)) => {
                     let l = &links[i];
@@ -257,7 +320,7 @@ pub fn run(env: &Env, ext: &Arc<dyn Extension>, root: &Root, cmd: FolderCmd) -> 
                 .ok_or_else(|| {
                     CcpError::Usage("le nom de ce dossier ne peut pas être enregistré".into())
                 })?;
-            let mut links = load(root)?;
+            let mut links = read()?;
             let here = identity(&dir);
             links.retain(|l| l.path != path && identity(Path::new(&l.path)) != here);
             links.push(Link {
@@ -271,7 +334,7 @@ pub fn run(env: &Env, ext: &Arc<dyn Extension>, root: &Root, cmd: FolderCmd) -> 
             ))?;
         }
         FolderCmd::Forget => {
-            let mut links = load(root)?;
+            let mut links = read()?;
             let dir = current_dir()?;
             match covering(&links, &dir) {
                 Some((_, true)) => {
@@ -290,7 +353,7 @@ pub fn run(env: &Env, ext: &Arc<dyn Extension>, root: &Root, cmd: FolderCmd) -> 
             }
         }
         FolderCmd::List => {
-            let mut links = load(root)?;
+            let mut links = read()?;
             links.sort_by(|a, b| a.path.cmp(&b.path));
             if links.is_empty() {
                 out("Aucun dossier lié.\n")?;

@@ -686,18 +686,32 @@ guest_purge_on_close() {
 # guetteur efface alors à la fermeture de ce shell — sans effet si déjà vide.
 # Tant qu'une fenêtre reste (autre, ou Claude orphelin de la nôtre : on ne s'exclut pas), code 4 :
 # il repasse, et ne s'arrête que la connexion effacée, la clé retirée ou le poste déclaré « à moi ».
+# La liste des comptes est figée au premier passage et ne fait que raccourcir : un compte connecté plus tard
+# l'a été par une autre fenêtre, qui s'en charge ; l'effacer ici la couperait.
 guest_watchdog() {
   local wpid=$$
   ( trap '' HUP INT TERM
     while kill -0 "$wpid" 2>/dev/null; do sleep 2; done
+    [ -d "$ROOT/config" ] && [ "$(host_trust)" = guest ] || exit 0
+    cibles="$INVITE_COMPTE"
+    if [ -z "$cibles" ]; then
+      cibles="$(accounts)"
+      # Le premier passage couvre aussi ce que la liste ne nomme pas (vieux profils, liens).
+      cc_purge_sessions --derniere || true
+    fi
     essais=0
-    while [ -d "$ROOT/config" ] && [ "$(host_trust)" = guest ]; do
-      rc=0; cc_purge_sessions "$INVITE_COMPTE" --derniere || rc=$?
-      case "$rc" in
-        4) sleep 3 ;;
-        2) essais=$((essais+1)); [ "$essais" -lt 5 ] || break; sleep 3 ;;
-        *) break ;;
-      esac
+    while [ -n "$cibles" ] && [ -d "$ROOT/config" ] && [ "$(host_trust)" = guest ]; do
+      restent=""; douteux=0
+      while IFS= read -r -u 3 compte; do
+        rc=0; cc_purge_sessions "$compte" --derniere || rc=$?
+        case "$rc" in
+          4) restent="$restent$compte"$'\n' ;;
+          2) douteux=1; [ "$essais" -ge 4 ] || restent="$restent$compte"$'\n' ;;
+        esac
+      done 3<<< "${cibles%$'\n'}"
+      essais=$((essais+douteux))
+      cibles="$restent"
+      [ -z "$cibles" ] || sleep 3
     done ) </dev/null >/dev/null 2>&1 &
   INVITE_GUET=$!
 }
@@ -810,7 +824,8 @@ Baluchon — sans argument, ouvre le menu.
   baluchon comptes [--json]               Statut, forfait et quotas
   baluchon dossier                        Le compte de ce dossier
   baluchon dossier <compte> | oublier | --liste
-  baluchon conversations [--tout] [--json]  Celles de ce dossier (ou toutes)
+  baluchon conversations [--tout] [--json] [--limite N]
+      Celles de ce dossier (ou toutes), les 50 plus récentes sauf --limite.
   baluchon reprendre [ID] [--avec compte] [--oui] [-- arguments de Claude]
       Sans ID : la plus récente du dossier. --oui accepte la copie dans le compte.
   baluchon mode [demander|auto|libre]      Lire ou changer les autorisations
@@ -865,7 +880,7 @@ AIDE
     dossier)
       [ "$#" -le 1 ] || { usage; return; }
       case "${1:-}" in --liste|oublier|"") ;; -*) usage; return ;; *) compte_connu "$1" || return 2 ;; esac
-      cc_ensure_core >/dev/null || { cc_warn "Noyau Baluchon indisponible."; return 1; }
+      noyau_recent || return 1
       case "${1:-}" in
         "") ccp_core folder show ;;
         --liste) ccp_core folder list ;;
@@ -875,10 +890,17 @@ AIDE
     conversations)
       local opts=()
       while [ "$#" -gt 0 ]; do
-        case "$1" in --tout) opts+=(--all) ;; --json) opts+=(--json) ;; *) usage; return ;; esac
+        case "$1" in
+          --tout) opts+=(--all) ;;
+          --json) opts+=(--json) ;;
+          --limite)
+            case "${2:-}" in ''|*[!0-9]*|0*) usage; return ;; esac
+            opts+=(--limit "$2"); shift ;;
+          *) usage; return ;;
+        esac
         shift
       done
-      cc_ensure_core >/dev/null || { cc_warn "Noyau Baluchon indisponible."; return 1; }
+      noyau_recent || return 1
       # Le compte de l'ordinateur : seulement s'il a été déclaré à la personne.
       case "$(host_trust)" in
         trusted) opts+=(--machine) ;;
@@ -891,21 +913,41 @@ AIDE
   esac
 }
 
+# Comment obtenir un noyau récent : « maj » ne renouvelle pas celui d'une couche.
+conseil_maj() {
+  if [ -n "${CC_LAYER_CORE:-}" ] && [ "${CORE:-}" = "$CC_LAYER_CORE" ]; then
+    echo "relance la commande d'installation de Baluchon"
+  else
+    echo "tape baluchon maj"
+  fi
+}
+# Pour les commandes de la 3.3.0 : un noyau plus ancien répondrait « commande inconnue ».
+noyau_recent() {
+  cc_ensure_core >/dev/null 2>&1 || { cc_warn "Noyau Baluchon indisponible."; return 1; }
+  [ -z "${CC_CORE_33:-}" ] || return 0
+  cc_warn "Baluchon doit être mis à jour pour cette commande : $(conseil_maj)."
+  return 1
+}
+
 # Le compte d'un « lancer » sans nom. Le noyau tranche (CC_PROFILE, dossier, recommandé, défaut) et
 # dit en une ligne lequel et pourquoi.
 COMPTE_CHOISI=""
 compte_sans_nom() {
-  local choix=""
-  if [ -n "${CORE:-}" ] && choix="$(ccp_core folder pick 2>/dev/null)"; then
+  local choix="" note=""
+  if [ -n "${CC_CORE_33:-}" ] && choix="$(ccp_core folder pick 2>/dev/null)"; then
     printf '%s\n' "$choix" | sed 1d | tr -d '\r' >&2
     COMPTE_CHOISI="$(printf '%s\n' "$choix" | head -n 1 | tr -d '\r')"
     [ -z "$COMPTE_CHOISI" ] || return 0
   fi
-  # Sans noyau (ou noyau plus ancien) : les dossiers liés ne sont pas lus.
+  # Sans noyau, ou avec un noyau plus ancien (même ordre qu'en 3.2.0) : les dossiers liés ne sont pas lus.
   COMPTE_CHOISI="${CC_PROFILE:-}"
+  [ -n "$COMPTE_CHOISI" ] || [ -z "${CORE:-}" ] || COMPTE_CHOISI="$(ccp_core accounts best 2>/dev/null | tr -d '\r\n')"
   [ -n "$COMPTE_CHOISI" ] || COMPTE_CHOISI="$(cc_active_profile)"
   if [ -z "${CC_PROFILE:-}" ] && [ "$(accounts | wc -l | tr -d ' ')" = 1 ]; then COMPTE_CHOISI="$(accounts)"; fi
-  echo "Compte « $COMPTE_CHOISI » (noyau indisponible : les dossiers liés ne sont pas lus)." >&2
+  if [ -z "${CORE:-}" ]; then note=" (noyau indisponible : les dossiers liés ne sont pas lus)"
+  elif [ -f "$ROOT/config/.dossiers" ]; then note=" (dossiers liés non lus, mets Baluchon à jour : $(conseil_maj))"
+  fi
+  echo "Compte « $COMPTE_CHOISI »$note." >&2
 }
 
 # Le chemin commun des commandes qui ouvrent Claude, effacement chez un invité compris.
@@ -921,6 +963,12 @@ ouvrir_claude() {
   # 5 : refus du noyau, ou Claude lui-même. invite_effacer convient aux deux : il garde un compte
   # ouvert ailleurs et efface sinon.
   [ "$rc" != 5 ] || echo "Ce compte est déjà ouvert dans une autre fenêtre." >&2
+  # Sauf avec un noyau d'avant 3.3.0, qui ne sait pas compter les fenêtres : effacer après son refus
+  # couperait la session de l'autre. Comme en 3.2.0, c'est elle qui effacera.
+  if [ "$rc" = 5 ] && [ -n "${CORE:-}" ] && [ -z "${CC_CORE_33:-}" ]; then
+    invite_desarmer
+    return 5
+  fi
   [ "$rc" != 90 ] || rc=1
   invite_effacer || [ "$rc" != 0 ] || rc=1
   return "$rc"
@@ -986,8 +1034,8 @@ reprendre() {
     shift
   done
   [ -z "$compte" ] || compte_connu "$compte" || return 2
+  noyau_recent || return 1
   poste_demander || return 2
-  cc_ensure_core >/dev/null 2>&1 || { cc_warn "Noyau Baluchon indisponible."; return 1; }
   [ -z "$id" ] || opts+=("$id")
   [ -z "$compte" ] || opts+=(--with "$compte")
   [ -z "$oui" ] || opts+=(--yes)
@@ -1118,7 +1166,7 @@ while true; do
       items+=("▶  Lancer le compte par défaut ($active)")
     fi
     items+=("↪  Lancer un autre compte")
-    [ -z "${CORE:-}" ] || items+=("$REPRENDRE_LABEL")
+    [ -z "${CC_CORE_33:-}" ] || items+=("$REPRENDRE_LABEL")
     items+=("👤  Comptes…" "🧰  Outils…" "🔄  Actualiser les statuts" "⬆  Mettre à jour…" "🗑  Tout déconnecter")
   fi
   items+=("Autorisations : $(mode_lire)")

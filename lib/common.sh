@@ -54,6 +54,8 @@ export DISABLE_AUTOUPDATER=1
 # un journal sur clé USB ne doit jamais devenir une fuite.
 cc_log() {
   local d="$ROOT/logs" line
+  # Une fenêtre restée ouverte pendant un « Partir » ne doit pas recréer le dossier effacé.
+  [ -d "$ROOT" ] || return 0
   mkdir -p "$d" 2>/dev/null || true
   line="$(printf '%s' "$*" | sed -E 's/sk-ant-[A-Za-z0-9_-]+/sk-ant-<MASQUE>/g')"
   printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)" "$line" >> "$d/launch.log" 2>/dev/null || true
@@ -666,9 +668,19 @@ cc_layer_field() {
 # Rend 0 et pose CC_LAYER_CORE si utilisable ; 1 sinon, avec CC_LAYER_NOTE.
 # Lit sous la génération déjà résolue (CC_LAYER_DIR) : le manifeste et le noyau d'un même appel
 # viennent TOUJOURS de la même génération.
+# 0 si ce « about --json » (sans espaces) vient d'un noyau bâti sur la 3.3.0 ou plus : il compte les
+# fenêtres et connaît les dossiers liés et les conversations. Le contrat reste 1, il ne le dit donc pas.
+cc_noyau_33() {
+  local v="${1#*\"built_on\":\"}" maj min
+  [ "$v" != "$1" ] || return 1
+  v="${v%%\"*}"; maj="${v%%.*}"; v="${v#*.}"; min="${v%%.*}"
+  case "$maj" in ''|*[!0-9]*) return 1 ;; esac
+  case "$min" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$maj" -gt 3 ] || { [ "$maj" -eq 3 ] && [ "$min" -ge 3 ]; }
+}
 cc_layer_core() {
   local name raw c about why="" want=""
-  CC_LAYER_CORE=""; CC_LAYER_NOTE=""; CC_CORE_WANT=""
+  CC_LAYER_CORE=""; CC_LAYER_NOTE=""; CC_CORE_WANT=""; CC_LAYER_33=""
   [ -n "${CC_LAYER_DIR:-}" ] || cc_layer_resolve || return 1
   [ -n "${CC_LAYER_DIR:-}" ] || return 1
   name="$(cc_layer_field name)"; [ -n "$name" ] || name="sans nom"
@@ -695,6 +707,7 @@ cc_layer_core() {
     return 1
   fi
   CC_LAYER_CORE="$c"; CC_CORE_WANT="$want"
+  ! cc_noyau_33 "$about" || CC_LAYER_33=1
 }
 
 # Appelle un crochet de la couche (`update` ou `uninstall`) s'il existe. Un échec est dit, jamais
@@ -728,11 +741,12 @@ cc_layer_hook() {
 }
 
 cc_ensure_core() {
-  local raw="$ROOT/bin/$CORE_PLAT/baluchon-core$EXE" c want=""
-  CORE=""; CC_LAYER_NOTE=""; CC_CORE_WANT=""
+  local raw="$ROOT/bin/$CORE_PLAT/baluchon-core$EXE" c want="" about
+  # CC_CORE_33=1 : ce noyau a les commandes de la 3.3.0 (voir cc_noyau_33).
+  CORE=""; CC_LAYER_NOTE=""; CC_CORE_WANT=""; CC_CORE_33=""
   # La génération est résolue ICI, une fois : le pointeur n'est plus relu pendant ce choix.
   cc_layer_resolve || true
-  if [ -n "${CC_LAYER_DIR:-}" ] && cc_layer_core; then CORE="$CC_LAYER_CORE"; return 0; fi
+  if [ -n "${CC_LAYER_DIR:-}" ] && cc_layer_core; then CORE="$CC_LAYER_CORE"; CC_CORE_33="$CC_LAYER_33"; return 0; fi
   [ -f "$raw" ] || cc_download_core || { cc_log "baluchon-core indisponible (téléchargement)"; return 1; }
   # Le noyau public d'une installation : empreinte du manifeste SIGNÉ conservé (cc_sum_signee), jamais la
   # simple présence du fichier. Manifeste absent ou non authentique : pas de noyau (mode dégradé, dit au journal).
@@ -741,10 +755,17 @@ cc_ensure_core() {
     [ -n "$want" ] || { cc_log "baluchon-core non authentifié (manifeste signé absent ou invalide) : mode dégradé"; return 1; }
   fi
   c="$(cc_runnable "$raw" "core/$CORE_PLAT" "$want")" || { cc_log "baluchon-core non exécutable ou empreinte invalide"; return 1; }
-  if [ "$("$c" --contract 2>/dev/null | tr -d ' \r\n')" != "$CCP_CONTRACT" ]; then
-    cc_log "baluchon-core : contrat inattendu (attendu $CCP_CONTRACT)"; return 1
-  fi
+  # « about » dit le contrat ET la version d'un seul appel ; « --contract » reste le juge s'il ne le dit pas.
+  about="$("$c" about --json 2>/dev/null | tr -d ' \r\n')"
+  case "$about" in
+    *"\"contract\":$CCP_CONTRACT,"*) ;;
+    *) about=""
+       if [ "$("$c" --contract 2>/dev/null | tr -d ' \r\n')" != "$CCP_CONTRACT" ]; then
+         cc_log "baluchon-core : contrat inattendu (attendu $CCP_CONTRACT)"; return 1
+       fi ;;
+  esac
   CORE="$c"; CC_CORE_WANT="$want"
+  ! cc_noyau_33 "$about" || CC_CORE_33=1
 }
 # Appelle le noyau avec la racine du portable, Ctrl+C rendu à l'enfant (le
 # wizard ignore SIGINT pour survivre à un Ctrl+C dans Claude).
@@ -1035,7 +1056,7 @@ cc_purge_sessions() {
   cc_racine_sure || { cc_warn "Racine d'effacement refusée ($ROOT) : rien n'est effacé."; return 1; }
   cc_liens_config "$CC_ROOT_REAL"
   if [ "$CC_LIENS" = config ]; then cc_warn "config est un lien symbolique : il n'est jamais suivi, rien n'est effacé."; return 1; fi
-  local d cfg f rc=0 sr trk=0
+  local d cfg f rc=0 sr trk=0 gr garde="" risque=""
   if [ -n "$CC_LIENS" ]; then
     # Le noyau n'est PAS appelé (voir cc_liens_config) : les vrais profils passent par le repli ci-dessous, qui
     # dit chaque lien (config/<nom> est un lien symbolique…) ; le code retour n'est plus 0.
@@ -1056,6 +1077,12 @@ cc_purge_sessions() {
     [ -z "$seul" ] || [ "${cfg##*/}" = "$seul" ] || continue
     # Un profil qui est un lien mène hors de la racine : on ne le suit pas, et on le dit par le code retour.
     if [ -L "$cfg" ]; then cc_warn "config/${cfg##*/} est un lien symbolique : non suivi, ses sessions ne sont pas effacées."; rc=1; continue; fi
+    # Le repli ne voit pas les fenêtres : avec --derniere, le noyau est redemandé pour CE compte (un échec
+    # sur un autre, ou un lien, ne doit pas emporter le compte gardé). Un noyau ancien répond 2 : on efface.
+    if [ -n "$derniere" ]; then
+      gr=0; ccp_core accounts purge "${cfg##*/}" --derniere ${fenetre:+--fenetre "$fenetre"} >/dev/null 2>&1 || gr=$?
+      case "$gr" in 12) garde=1; continue ;; 0) continue ;; 11) risque=1; continue ;; esac
+    fi
     if [ "${CC_OS:-}" = darwin ]; then
       # 0 = supprimé, 44 = l'item n'existait pas : les deux disent « il n'y en a plus ». Toute autre
       # réponse (Trousseau verrouillé, accès refusé, outil absent) n'établit RIEN : échec.
@@ -1074,6 +1101,10 @@ cc_purge_sessions() {
   # Une session qui reste au Trousseau est dite à part (3) : le remède n'est pas le même (déverrouiller),
   # et les fichiers, eux, ont été traités.
   [ "$trk" = 0 ] || return 3
+  if [ "$rc" = 0 ]; then
+    [ -z "$garde" ] || return 4
+    [ -z "$risque" ] || return 2
+  fi
   return "$rc"
 }
 # Ancien nom, gardé pour les appelants existants.

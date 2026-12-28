@@ -116,15 +116,22 @@ processus du noyau, et un fichier de fenêtre resté sur le disque sans verrou n
 invité, le menu et les commandes directes effacent avec `--derniere` (identifiant de fenêtre = celui
 du script, `BALUCHON_FENETRE`) : la dernière fenêtre efface, les autres laissent. Le guetteur d'une
 fenêtre disparue réessaie tant que le noyau répond 12, puis efface : aussi quand le script a été tué
-et que Claude tourne encore (on attend sa fin, on ne coupe pas la session). « Tout déconnecter » et
-« Partir » effacent tout, sessions ouvertes comprises.
+et que Claude tourne encore (on attend sa fin, on ne coupe pas la session). Le guetteur du menu fige à
+son premier passage les comptes présents et ne repasse que sur ceux qui étaient ouverts : un compte
+connecté ensuite appartient à une autre fenêtre. Le repli bash, lui, redemande au noyau compte par
+compte avant d'effacer. « Tout déconnecter » et « Partir » effacent tout, sessions ouvertes comprises.
+
+**Noyau d'avant 3.3.0** (couche pas à jour). Le script le reconnaît à `built_on` (`about --json`),
+le contrat restant 1 : `lancer` garde l'ordre d'avant (`CC_PROFILE`, recommandé, défaut), les
+commandes `dossier`, `conversations`, `reprendre` demandent une mise à jour, le menu cache « Reprendre »,
+et un refus de seconde fenêtre (code 5) n'efface rien.
 
 **Limites.** (a) Si tout est tué d'un coup, guetteurs compris (extinction, console Windows fermée avec
 une autre fenêtre encore ouverte puis extinction), rien n'efface avant le prochain « Quitter ».
-(b) Sans noyau, ou si le noyau est d'avant 3.3.0, l'effacement est celui d'avant : tout de suite, même
-si une autre fenêtre est ouverte. (c) Un volume qui ne sait pas verrouiller : idem. (d) Un noyau
-d'avant affiche « libre » pour un compte ouvert par le nouveau (affichage seulement : son
-renouvellement prend l'exclusif, donc échoue).
+(b) Sans noyau, ou si le noyau est d'avant 3.3.0, fermer le menu ou une autre fenêtre efface comme
+avant : tout de suite, même si une fenêtre est ouverte. (c) Un volume qui ne sait pas verrouiller :
+idem. (d) Un noyau d'avant affiche « libre » pour un compte ouvert par le nouveau (affichage
+seulement : son renouvellement prend l'exclusif, donc échoue).
 
 ### Un compte par dossier
 
@@ -134,11 +141,14 @@ vaut pour les sous-dossiers, le plus précis gagne. Les dossiers se comparent pa
 (périphérique et inode ; sous Windows, chemin canonique sans la casse) : lien symbolique, casse ou
 accents composés désignent le même. `pick` (« lancer » sans nom) : `CC_PROFILE`, dossier, compte
 seul, recommandé (cache local), défaut ; il dit sur la sortie d'erreur lequel et pourquoi. Un lien
-vers un compte supprimé est signalé puis ignoré.
+vers un compte supprimé est signalé puis ignoré. Une liste abîmée (octets hors UTF-8, ligne sans
+tabulation) est renommée `.dossiers.abime` (puis `-2`…), jamais détruite ; les lignes encore bonnes
+sont réécrites. Illisible pour une autre raison : `pick` le dit et passe à la suite, les autres
+commandes s'arrêtent sans rien écrire.
 
 ### Conversations
 
-`conversations [--all] [--json|--menu] [--machine]` et `resume [id] [--with c] [--yes] [--accord code]
+`conversations [--all] [--json|--menu] [--machine] [--limit N]` et `resume [id] [--with c] [--yes] [--accord code]
 [--machine]` (commandes `baluchon conversations` et `reprendre`). Sources : `projects/` de chaque
 compte Baluchon (jamais à travers un lien), plus `~/.claude/projects` avec `--machine`, que le script
 ne pose que sur un poste `trusted`. **`~/.claude` n'est que lu.** Le nom de rangement est celui de
@@ -146,6 +156,11 @@ Claude (tout ce qui n'est pas `[a-zA-Z0-9]` devient `-`, tronqué à 200 puis em
 écrit dans le fichier départage deux dossiers de même nom. Lecture bornée : début (titre, dossier,
 2 Mo au plus), fin (date du dernier message, 128 Ko puis 8 Mo). Sans date lisible, celle du fichier.
 Illisible ou tronqué : ignoré et compté. Le format est interne à Claude : il peut changer.
+
+Une vraie machine compte des milliers de fichiers : la liste n'ouvre que les N plus récents d'après la
+date du fichier (50 par défaut, 10 différents pour le menu), les autres sont comptés sans être lus
+(« Et N autres », champ `total` en JSON). `resume <id>` cherche par nom de fichier, donc trouve aussi
+les anciennes.
 
 Reprise dans un autre compte : copie de `<id>/` (sous-agents) puis de `<id>.jsonl` (temporaire,
 relu, renommé), l'original reste. La copie porte la date du jour, sinon le ménage de Claude (30 jours)

@@ -58,7 +58,7 @@ Tape `baluchon` pour ouvrir le menu. Les mêmes commandes fonctionnent avec `ccp
 | `baluchon comptes [--json]` | Affiche le statut, le forfait et les quotas. |
 | `baluchon dossier` | Dit le compte du dossier courant et d’où il vient. |
 | `baluchon dossier <compte>` | Lie ce dossier et ses sous-dossiers à un compte. `dossier oublier` retire le lien, `dossier --liste` les montre tous. |
-| `baluchon conversations [--tout] [--json]` | Les conversations de ce dossier, tous comptes confondus (`--tout` : tous les dossiers). |
+| `baluchon conversations [--tout] [--json] [--limite N]` | Les conversations de ce dossier, tous comptes confondus (`--tout` : tous les dossiers) ; les 50 plus récentes, ou N avec `--limite`. |
 | `baluchon reprendre [identifiant] [--avec compte] [--oui]` | Reprend une conversation (sans identifiant : la plus récente du dossier). |
 | `baluchon mode` | Affiche les autorisations en vigueur. |
 | `baluchon maj` | Met à jour Baluchon, puis la version stable de Claude. |

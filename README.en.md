@@ -58,7 +58,7 @@ and `ccp1`. The last two prefer account `2`.
 | `baluchon comptes [--json]` | Show status, plan and quotas. |
 | `baluchon dossier` | Show the current folder's account and where it comes from. |
 | `baluchon dossier <account>` | Link this folder and its sub-folders to an account. `dossier oublier` removes the link, `dossier --liste` lists them all. |
-| `baluchon conversations [--tout] [--json]` | Conversations of this folder, across all accounts (`--tout`: every folder). |
+| `baluchon conversations [--tout] [--json] [--limite N]` | Conversations of this folder, across all accounts (`--tout`: every folder); the 50 latest, or N with `--limite`. |
 | `baluchon reprendre [id] [--avec account] [--oui]` | Resume a conversation (without an id: the latest one of the folder). |
 | `baluchon mode` | Show the current permissions. |
 | `baluchon maj` | Update Baluchon, then Claude stable. |

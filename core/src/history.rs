@@ -46,6 +46,9 @@ pub struct ListArgs {
     /// Montrer aussi les conversations de l'ordinateur (poste de la personne seulement).
     #[arg(long)]
     pub machine: bool,
+    /// Combien de conversations montrer, les plus récentes d'abord.
+    #[arg(long, value_name = "N", default_value_t = 50, value_parser = clap::value_parser!(u32).range(1..))]
+    pub limit: u32,
 }
 
 #[derive(Args, Debug)]
@@ -409,18 +412,35 @@ fn inspect(entry: Entry) -> Read1 {
     }))
 }
 
-/// `(conversations, les plus récentes d'abord ; fichiers ignorés)`.
-fn read_all(list: Vec<Entry>) -> (Vec<Conv>, usize) {
-    let (mut v, mut ignored) = (Vec::new(), 0);
-    for e in list {
+struct Found {
+    /// Les plus récentes d'abord.
+    convs: Vec<Conv>,
+    /// Fichiers ouverts, illisibles ou tronqués.
+    ignored: usize,
+    /// Fichiers laissés fermés, plus anciens.
+    rest: usize,
+}
+
+/// Les `max` conversations les plus récentes d'après la date du FICHIER. On n'ouvre que
+/// celles-là : une vraie machine en compte des milliers, et tout lire prend des minutes.
+fn newest(mut list: Vec<Entry>, max: usize, mut keep: impl FnMut(&Conv) -> bool) -> Found {
+    list.sort_by_key(|e| std::cmp::Reverse(e.modified));
+    let (mut convs, mut ignored) = (Vec::new(), 0);
+    let mut list = list.into_iter();
+    while convs.len() < max {
+        let Some(e) = list.next() else { break };
         match inspect(e) {
-            Read1::Conv(c) => v.push(*c),
+            Read1::Conv(c) if keep(&c) => convs.push(*c),
             Read1::Broken => ignored += 1,
-            Read1::Empty => {}
+            _ => {}
         }
     }
-    sort(&mut v);
-    (v, ignored)
+    sort(&mut convs);
+    Found {
+        convs,
+        ignored,
+        rest: list.len(),
+    }
 }
 
 fn sort(v: &mut [Conv]) {
@@ -435,18 +455,17 @@ fn sort(v: &mut [Conv]) {
 }
 
 /// Les conversations du dossier `here`.
-fn of_folder(sources: &[Source], here: &Path) -> (Vec<Conv>, usize) {
+fn of_folder(sources: &[Source], here: &Path, max: usize) -> Found {
     let slugs = slugs_of(here);
-    let (mut v, ignored) = read_all(entries(sources, |d| dir_matches(d, &slugs), |_| true));
     let id = identity(here);
+    let list = entries(sources, |d| dir_matches(d, &slugs), |_| true);
     // Deux chemins différents peuvent donner le même nom (`a/b-c` et `a/b/c`).
-    v.retain(
-        |c| match c.cwd.as_deref().map(Path::new).and_then(identity) {
+    newest(list, max, |c| {
+        match c.cwd.as_deref().map(Path::new).and_then(identity) {
             Some(other) => Some(other) == id,
             None => true,
-        },
-    );
-    (v, ignored)
+        }
+    })
 }
 
 // ------------------------------------------------------------------ affichage
@@ -494,10 +513,15 @@ pub fn list(env: &Env, root: &Root, args: &ListArgs) -> Result<i32> {
     if args.menu {
         return menu(&sources);
     }
-    let (convs, ignored) = if args.all {
-        read_all(entries(&sources, |_| true, |_| true))
+    let max = args.limit as usize;
+    let Found {
+        convs,
+        ignored,
+        rest,
+    } = if args.all {
+        newest(entries(&sources, |_| true, |_| true), max, |_| true)
     } else {
-        of_folder(&sources, &folder::current_dir()?)
+        of_folder(&sources, &folder::current_dir()?, max)
     };
     if args.json {
         let items: Vec<Item> = convs
@@ -517,6 +541,8 @@ pub fn list(env: &Env, root: &Root, args: &ListArgs) -> Result<i32> {
         let s = serde_json::to_string(&serde_json::json!({
             "schema": 1,
             "ignored": ignored,
+            // Celles d'ici plus les fichiers laissés fermés par --limit.
+            "total": items.len() + rest,
             "conversations": items,
         }))
         .map_err(|e| CcpError::Internal(format!("sérialisation JSON : {e}")))?;
@@ -558,6 +584,9 @@ pub fn list(env: &Env, root: &Root, args: &ListArgs) -> Result<i32> {
         }
         s.push_str("\nPour reprendre : baluchon reprendre <ID>\n");
     }
+    if rest > 0 {
+        s.push_str(&format!("Et {rest} autres : --limite N en montre plus.\n"));
+    }
     if ignored > 0 {
         s.push_str(&format!(
             "Fichiers illisibles ou tronqués, ignorés : {ignored}\n"
@@ -567,30 +596,25 @@ pub fn list(env: &Env, root: &Root, args: &ListArgs) -> Result<i32> {
     Ok(0)
 }
 
-/// Les dix dernières conversations, tous dossiers. On ne lit que les fichiers touchés en dernier :
-/// quarante suffisent pour en trouver dix différentes.
+/// Les dix dernières conversations, tous dossiers. On s'arrête à la dixième différente.
 fn menu(sources: &[Source]) -> Result<i32> {
+    let mut ids = HashSet::new();
     let mut list = entries(sources, |_| true, |_| true);
     list.sort_by_key(|e| std::cmp::Reverse(e.modified));
     let mut convs = Vec::new();
-    let mut ids = HashSet::new();
     for e in list {
+        if ids.len() >= 10 {
+            break;
+        }
         if let Read1::Conv(c) = inspect(e) {
             ids.insert(c.entry.id.clone());
             convs.push(*c);
-            if ids.len() >= 40 {
-                break;
-            }
         }
     }
     sort(&mut convs);
     let mut seen = HashSet::new();
     let mut s = String::new();
-    for c in convs
-        .iter()
-        .filter(|c| seen.insert(c.entry.id.clone()))
-        .take(10)
-    {
+    for c in convs.iter().filter(|c| seen.insert(c.entry.id.clone())) {
         s.push_str(&format!(
             "{}\t{} · {} · {} · {}\n",
             c.entry.id,
@@ -736,7 +760,11 @@ pub fn resume(env: &Env, ext: &Arc<dyn Extension>, root: &Root, args: &ResumeArg
     // Toutes les versions de la conversation demandée, la plus récente d'abord.
     let versions: Vec<Conv> = match &args.id {
         Some(prefix) => {
-            let (v, ignored) = read_all(entries(&sources, |_| true, |id| id.starts_with(prefix)));
+            // Cherchée par NOM de fichier : si ancienne soit-elle, on la trouve.
+            let list = entries(&sources, |_| true, |id| id.starts_with(prefix));
+            let Found {
+                convs: v, ignored, ..
+            } = newest(list, usize::MAX, |_| true);
             let exact = v.iter().any(|c| c.entry.id == *prefix);
             let v: Vec<Conv> = v
                 .into_iter()
@@ -746,8 +774,10 @@ pub fn resume(env: &Env, ext: &Arc<dyn Extension>, root: &Root, args: &ResumeArg
             if ids.len() > 1 {
                 let mut names: Vec<&str> = ids.into_iter().collect();
                 names.sort_unstable();
+                let more = if names.len() > 10 { ", …" } else { "" };
+                names.truncate(10);
                 return Err(CcpError::Usage(format!(
-                    "plusieurs conversations commencent ainsi, précise : {}",
+                    "plusieurs conversations commencent ainsi, précise : {}{more}",
                     names.join(", ")
                 )));
             }
@@ -765,16 +795,22 @@ pub fn resume(env: &Env, ext: &Arc<dyn Extension>, root: &Root, args: &ResumeArg
             v
         }
         None => {
-            let (v, ignored) = of_folder(&sources, &folder::current_dir()?);
-            if ignored > 0 {
-                eprintln!("Fichiers illisibles ou tronqués, ignorés : {ignored}");
+            // Dix suffisent : une copie toute fraîche d'un vieil échange ne le fait pas passer devant.
+            let found = of_folder(&sources, &folder::current_dir()?, 10);
+            if found.ignored > 0 {
+                eprintln!(
+                    "Fichiers illisibles ou tronqués, ignorés : {}",
+                    found.ignored
+                );
             }
-            let Some(id) = v.first().map(|c| c.entry.id.clone()) else {
+            let Some(id) = found.convs.first().map(|c| c.entry.id.clone()) else {
                 return Err(CcpError::NotFound(
                     "aucune conversation dans ce dossier. « baluchon conversations --tout » les montre toutes".into(),
                 ));
             };
-            v.into_iter().filter(|c| c.entry.id == id).collect()
+            // Toutes ses versions, même celles d'un compte plus anciennes que ces dix.
+            let list = entries(&sources, |_| true, |other| other == id);
+            newest(list, usize::MAX, |_| true).convs
         }
     };
     let source = &versions[0];
