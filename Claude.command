@@ -113,6 +113,30 @@ render_accounts_fallback() {
   [ "$any" = 1 ] || printf '     %s(aucun compte — Comptes › Ajouter)%s\n' "$aD" "$aR"
 }
 
+# Le signe Baluchon : deux écrans qui se recouvrent, sur leur carreau vert foncé (lisible sur fond clair comme sombre).
+# Une demi-case (▀) porte deux points. Sans couleur, le même dessin au trait.
+signe() {
+  if [ -n "${NO_COLOR:-}" ] || [ "${TERM:-}" = dumb ]; then
+    printf '%s\n' '┌────┐   ' '│  ┌─┼──┐' '└──┼─┘  │' '   └────┘'
+    return 0
+  fi
+  local v='5;23' c='5;230' m='5;79' j='5;227' ligne bloc haut bas n p
+  case "${COLORTERM:-}${WT_SESSION:+truecolor}" in
+    *truecolor*|*24bit*) v='2;14;59;46'; c='2;243;240;232'; m='2;79;211;162'; j='2;255;225;74' ;;
+  esac
+  # Chaque bloc : couleur du haut, couleur du bas, largeur.
+  for ligne in "vv2 vc6 vv5" "vv2 cc3 cj3 vm3 vv2" "vv2 cv3 jm3 mm3 vv2" "vv5 mv6 vv2"; do
+    for bloc in $ligne; do
+      haut="${bloc%??}"; bas="${bloc#?}"; bas="${bas%?}"; n="${bloc#??}"
+      p='▀'; [ "$haut" != "$bas" ] || p=' '   # case unie : un espace coloré, sans dépendre du dessin de la police
+      eval "haut=\$$haut; bas=\$$bas"
+      printf '\033[38;%s;48;%sm' "$haut" "$bas"
+      while [ "$n" -gt 0 ]; do printf '%s' "$p"; n=$((n-1)); done
+    done
+    printf '\033[0m\n'
+  done
+}
+
 render() {
   clear 2>/dev/null || true
   local c pw status stable banner=""
@@ -124,8 +148,13 @@ render() {
   if [ -n "$stable" ] && [ "$stable" != "$(ver_str)" ]; then banner="⬆ Claude $stable disponible — menu « Mettre à jour »"; fi
   # Une couche posée mais inutilisable est dite à chaque écran, jamais seulement dans le journal.
   if [ -n "${CC_LAYER_NOTE:-}" ]; then banner="${CC_LAYER_NOTE}${banner:+$'\n'$banner}"; fi
-  gum style --width "$pw" --border rounded --border-foreground "$ORANGE" --padding "0 2" --margin "1 0 1 2" --align center --foreground "$ORANGE" --bold \
-    "BALUCHON" "$(gum style --foreground "$DG" --faint "$status")" ${banner:+"$(gum style --foreground "$WARNC" "$banner")"}
+  local texte
+  texte="$(gum style --foreground "$ORANGE" --bold "BALUCHON")"$'\n'"$(gum style --foreground "$DG" --faint "$status")"
+  [ -z "$banner" ] || texte="$texte"$'\n'"$(gum style --foreground "$WARNC" "$banner")"
+  # Étroit : le nom seul, le signe mangerait la place des versions. Le texte est borné, sinon une ligne longue
+  # (note de la couche) repasserait sous le signe et le casserait : 16 = le signe et son écart, 4 = les marges du cadre.
+  [ "$c" -lt 78 ] || texte="$(gum join --horizontal --align center "$(signe)" "   " "$(gum style --width $((pw-20)) "$texte")")"
+  gum style --width "$pw" --border rounded --border-foreground "$ORANGE" --padding "0 2" --margin "1 0 1 2" "$texte"
   if [ -n "${CORE:-}" ] && [ -n "$(accounts)" ]; then
     "$CORE" --root "$ROOT" accounts status --offline --format table --width "$c" 2>/dev/null | sed 's/^/ /' || render_accounts_fallback
   elif [ -n "${CORE:-}" ]; then
