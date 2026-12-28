@@ -96,6 +96,15 @@ pub fn direct_options(options: &[OsString], alias: &str) -> Vec<OsString> {
     out
 }
 
+/// Le port interrogé. Les constructions d'essai peuvent viser un faux serveur ; la version
+/// livrée, non.
+fn port() -> u16 {
+    let fake = cfg!(debug_assertions)
+        .then(|| std::env::var("CCP_TAILSCALE_PORT").ok()?.parse().ok())
+        .flatten();
+    fake.unwrap_or(22)
+}
+
 /// Choisit le chemin, et le dit. Ne fait rien, sans un mot, si la clé `tailscale` est absente ou
 /// sur un poste invité.
 ///
@@ -120,7 +129,7 @@ pub fn route(
     let unverified = common.accept_new_host_key && prepared.target.pin.is_none();
     if !valid_address(address) {
         eprintln!("baluchon-core : « tailscale » de config/remote.conf n'est ni un nom ni une adresse : ignoré.");
-    } else if !forget && common.identity.is_none() && !unverified && answers(address, 22) {
+    } else if !forget && common.identity.is_none() && !unverified && answers(address, port()) {
         prepared.options = direct_options(&prepared.options, &prepared.target.host);
         prepared.via = Some(address.to_string());
         eprintln!("Chemin : Tailscale");

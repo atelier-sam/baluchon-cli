@@ -259,7 +259,13 @@ fn cmd_connect(env: &Env, root: &Root, a: ConnectArgs) -> Result<i32> {
     let (target, common, direct) = link(root, &a.link)?;
     let host = target.host.clone();
     let mut prepared = prepare(env, root, target, &common, false)?;
-    tailscale::route(root, direct.as_deref(), &common, a.link.forget, &mut prepared);
+    tailscale::route(
+        root,
+        direct.as_deref(),
+        &common,
+        a.link.forget,
+        &mut prepared,
+    );
     let ran = connect::run_interactive(&prepared, a.session.as_deref());
     after_connection(env, root, &host, a.link.forget);
     let code = ran?;
