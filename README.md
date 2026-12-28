@@ -62,6 +62,7 @@ Tape `baluchon` pour ouvrir le menu. Les mêmes commandes fonctionnent avec `ccp
 | `baluchon reprendre [identifiant] [--avec compte] [--oui]` | Reprend une conversation (sans identifiant : la plus récente du dossier). |
 | `baluchon reglages copier <de> <vers> [--oui]` | Copie les réglages d’un compte dans un autre, sans aucune connexion ni clé. |
 | `baluchon barre [activer\|retirer] [compte]` | Sous la conversation : le compte et ses quotas sur 5 h et 7 jours. |
+| `baluchon completion <zsh\|bash\|fish\|powershell>` | Écrit le script de la touche Tab ; rien n’est modifié chez toi. |
 | `baluchon mode` | Affiche les autorisations en vigueur. |
 | `baluchon maj` | Met à jour Baluchon, puis la version stable de Claude. |
 | `baluchon diagnostic` | Vérifie les comptes avec Claude. |
@@ -88,6 +89,11 @@ détecté. Chez toi, `baluchon reglages copier ordinateur travail` part des rég
 `baluchon barre activer` affiche sous la conversation de Claude le compte et ses quotas (abonnements
 Pro et Max, après la première réponse ; sinon le dernier relevé de Baluchon, avec son heure). Une
 barre que tu avais déjà n’est remplacée qu’avec ton accord, et `barre retirer` la remet.
+
+Pour compléter les commandes et les noms de comptes avec la touche Tab, ajoute au fichier de ton
+shell la ligne qui lui va : `source <(baluchon completion zsh)` (`~/.zshrc`),
+`eval "$(baluchon completion bash)"` (`~/.bashrc`), `baluchon completion fish | source`
+(`config.fish`) ou `baluchon completion powershell | Out-String | Invoke-Expression` (`$PROFILE`).
 
 ## Autorisations
 

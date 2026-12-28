@@ -203,6 +203,12 @@ précédente est rangée dans `.baluchon-barre-avant.json` et remise par `off` ;
 illisible ou en lien n'est pas touché. `run` recale le chemin du noyau quand la clé change
 d'ordinateur.
 
+### La touche Tab
+
+`completion <zsh|bash|fish|powershell>` écrit le script sur la sortie standard, depuis une seule table
+de commandes (`core/src/completion.rs`, à compléter avec toute commande neuve). Les noms de comptes
+sont relus dans `config/` à chaque appui ; aucun fichier de la personne n'est modifié.
+
 ## Éditions et couture `Extension`
 
 ### Le contrat « lecture seule » (définition exacte)

@@ -791,7 +791,7 @@ inconnue() {
   # Distance d'édition bornée pour ne pas suggérer une commande sans rapport.
   [ -n "$proche" ] || proche="$(MOT="$1" awk 'BEGIN {
     s=tolower(ENVIRON["MOT"]); n=length(s); if(n>15) exit
-    count=split("lancer ici comptes dossier conversations reprendre reglages barre mode maj diagnostic aide version", mots, " ")
+    count=split("lancer ici comptes dossier conversations reprendre reglages barre completion mode maj diagnostic aide version", mots, " ")
     best=3
     for(k=1;k<=count;k++){
       t=mots[k]; m=length(t)
@@ -835,6 +835,12 @@ Baluchon — sans argument, ouvre le menu.
       <de> peut être « ordinateur » chez toi.
   baluchon barre [activer|retirer] [compte]
       Sous la conversation : le compte et ses quotas sur 5 h et 7 jours.
+  baluchon completion <zsh|bash|fish|powershell>
+      La touche Tab. Ajoute au fichier de ton shell la ligne qui lui va :
+        source <(baluchon completion zsh)
+        eval "$(baluchon completion bash)"
+        baluchon completion fish | source
+        baluchon completion powershell | Out-String | Invoke-Expression
   baluchon mode [demander|auto|libre]      Lire ou changer les autorisations
   baluchon maj                            Mettre à jour Baluchon et Claude stable
   baluchon diagnostic                     Vérifier les comptes
@@ -918,6 +924,11 @@ AIDE
     reprendre) reprendre "$@" ;;
     reglages) reglages "$@" ;;
     barre) barre "$@" ;;
+    completion)
+      # La sortie est lue par le shell : rien d'autre ne doit y aller.
+      case "$#:${1:-}" in 1:zsh|1:bash|1:fish|1:powershell) ;; *) usage; return ;; esac
+      noyau_recent || return 1
+      ccp_core completion "$1" ;;
     *) inconnue "$cmd" ;;
   esac
 }

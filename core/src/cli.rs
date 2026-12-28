@@ -97,6 +97,11 @@ pub enum Cmd {
     Conversations(crate::history::ListArgs),
     /// Prépare la reprise d'une conversation, en la copiant dans un autre compte s'il le faut.
     Resume(crate::history::ResumeArgs),
+    /// Écrit le script de la touche Tab sur la sortie standard.
+    Completion {
+        #[arg(value_enum)]
+        shell: crate::completion::Shell,
+    },
     /// La barre sous la conversation : compte et quotas.
     Bar {
         #[command(subcommand)]
@@ -586,6 +591,14 @@ pub fn dispatch_with(
         Cmd::Resume(a) => crate::history::resume(&env, &ext, &root, &a),
         Cmd::Settings { action } => crate::settings::run(&env, &root, action),
         Cmd::Bar { action } => crate::bar::run(&root, action),
+        Cmd::Completion { shell } => {
+            let mut dir = crate::folder::plain_path(root.as_str());
+            if cfg!(windows) {
+                dir = dir.replace('\\', "/");
+            }
+            out(&crate::completion::script(shell, &dir))?;
+            Ok(0)
+        }
         Cmd::Doctor { profile } => cmd_doctor(&env, &ext, &root, profile.as_deref()),
         Cmd::Win { action } => crate::win::run(&env, &root, action),
         Cmd::Remote { action } => crate::remote::run(&env, &root, action),

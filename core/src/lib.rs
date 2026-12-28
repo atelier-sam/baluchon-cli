@@ -7,6 +7,7 @@ pub mod bar;
 pub mod cache;
 pub mod claude_cli;
 pub mod cli;
+pub mod completion;
 pub mod creds;
 pub mod discover;
 pub mod doctor;
