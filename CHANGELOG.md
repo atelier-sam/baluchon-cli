@@ -1,5 +1,9 @@
 # Nouveautés
 
+## 3.3.1
+
+- Le menu affiche le signe de Baluchon.
+
 ## 3.3.0
 
 - Ouvre plusieurs fenêtres sur le même compte. Sur l’ordinateur de quelqu’un d’autre, la connexion est effacée quand la dernière se ferme.

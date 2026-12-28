@@ -9,7 +9,7 @@
 #  dégradé : liste des comptes + lancement direct.
 # ============================================================
 set -uo pipefail
-BALUCHON_VERSION=3.3.0
+BALUCHON_VERSION=3.3.1
 # Désigne CETTE fenêtre auprès du noyau, qui compte celles ouvertes sur un compte (voir lock.rs).
 export BALUCHON_FENETRE=$$
 # Un mot à l'écran avant les vérifications (claude.cmd l'a déjà dit sous Windows).
@@ -148,12 +148,20 @@ render() {
   if [ -n "$stable" ] && [ "$stable" != "$(ver_str)" ]; then banner="⬆ Claude $stable disponible — menu « Mettre à jour »"; fi
   # Une couche posée mais inutilisable est dite à chaque écran, jamais seulement dans le journal.
   if [ -n "${CC_LAYER_NOTE:-}" ]; then banner="${CC_LAYER_NOTE}${banner:+$'\n'$banner}"; fi
-  local texte
-  texte="$(gum style --foreground "$ORANGE" --bold "BALUCHON")"$'\n'"$(gum style --foreground "$DG" --faint "$status")"
-  [ -z "$banner" ] || texte="$texte"$'\n'"$(gum style --foreground "$WARNC" "$banner")"
-  # Étroit : le nom seul, le signe mangerait la place des versions. Le texte est borné, sinon une ligne longue
-  # (note de la couche) repasserait sous le signe et le casserait : 16 = le signe et son écart, 4 = les marges du cadre.
-  [ "$c" -lt 78 ] || texte="$(gum join --horizontal --align center "$(signe)" "   " "$(gum style --width $((pw-20)) "$texte")")"
+  # Les couleurs du texte sont écrites ici, pas par gum : chaque lancement de gum se sent sous Windows.
+  local texte ligne
+  texte="$aB${aO}BALUCHON$aR"
+  while IFS= read -r ligne; do texte="$texte"$'\n'"$aD$ligne$aR"; done <<< "$status"
+  if [ -n "$banner" ]; then
+    while IFS= read -r ligne; do texte="$texte"$'\n\033[38;5;'"${WARNC}m$ligne$aR"; done <<< "$banner"
+  fi
+  # Étroit : le nom seul, le signe mangerait la place des versions.
+  if [ "$c" -ge 78 ]; then
+    # Une note de couche peut être longue : bornée, sinon elle repasserait sous le signe et le casserait
+    # (20 = le signe, son écart et les marges du cadre). Les autres lignes tiennent toujours.
+    [ -z "${CC_LAYER_NOTE:-}" ] || texte="$(gum style --width $((pw-20)) "$texte")"
+    texte="$(gum join --horizontal --align center "$(signe)" "   " "$texte")"
+  fi
   gum style --width "$pw" --border rounded --border-foreground "$ORANGE" --padding "0 2" --margin "1 0 1 2" "$texte"
   if [ -n "${CORE:-}" ] && [ -n "$(accounts)" ]; then
     "$CORE" --root "$ROOT" accounts status --offline --format table --width "$c" 2>/dev/null | sed 's/^/ /' || render_accounts_fallback
