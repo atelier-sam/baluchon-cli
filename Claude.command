@@ -143,8 +143,8 @@ nombre_comptes() {
 }
 render_empty() {
   local miss
-  [ "$(host_trust)" = trusted ] || { MACHINE_MISSING=0; render_accounts_fallback; return; }
-  miss="$(ccp_core accounts discover --missing 2>/dev/null)"
+  # Chez un invité, les comptes de la machine sont ceux de son propriétaire : ni lus, ni montrés.
+  miss=""; [ "$(host_trust)" != trusted ] || miss="$(ccp_core accounts discover --missing 2>/dev/null)"
   MACHINE_MISSING="$(printf '%s\n' "$miss" | grep -c '@' || true)"
   printf '   %s%sCOMPTES%s\n' "$aB" "$aO" "$aR"
   printf '     Aucun compte dans Baluchon pour l'"'"'instant.\n'
@@ -192,6 +192,7 @@ mode_choisir() {
 }
 
 # Le compte local ne passe jamais par un profil, même si son adresse est aussi dans Baluchon.
+# Code 90 : rien n'a été lancé et la raison est écrite. Le menu laisse alors le temps de la lire.
 launch() (
   local type="$1" p="$2" cfg rc mode
   mode="$(mode_lire)"
@@ -200,11 +201,14 @@ launch() (
   export DISABLE_AUTOUPDATER=1
   unset CLAUDE_CONFIG_DIR CLAUDE_CODE_OAUTH_TOKEN
   if [ "$type" = ici ]; then
-    compte_local_permis || return 2
+    compte_local_permis || return 90
   else
-    valid_name "$p" && [ ! -L "$ROOT/config" ] && [ ! -L "$ROOT/config/$p" ] || return 2
+    valid_name "$p" || { cc_warn "Nom de compte invalide : rien n'est lancé."; return 90; }
+    if [ -L "$ROOT/config" ] || [ -L "$ROOT/config/$p" ]; then
+      cc_warn "Le dossier de ce compte est un lien : rien n'est lancé."; return 90
+    fi
     cfg="$ROOT/config/$p"
-    cc_write_settings "$cfg" || return 1
+    cc_write_settings "$cfg" || { cc_warn "Impossible d'écrire dans $cfg : rien n'est lancé."; return 90; }
   fi
   # auth login est une sous-commande, sans session interactive à autoriser.
   if [ "$type" != connexion ]; then
@@ -214,9 +218,12 @@ launch() (
       *) set -- --permission-mode manual "$@" ;;
     esac
   fi
-  cc_bin_verifie || return 1
-  # Git Bash convertirait aussi les arguments de Claude qui ressemblent à des chemins.
-  if [ "$CC_OS" = win32 ]; then export MSYS2_ARG_CONV_EXCL='*'; fi
+  cc_bin_verifie || { cc_warn "Le programme Claude a changé depuis sa vérification : rien n'est lancé. Lance baluchon maj."; return 90; }
+  # Git Bash convertirait les arguments de Claude qui ressemblent à des chemins. Le noyau public retire cette variable
+  # avant Claude : héritée, elle casserait les programmes Windows que Claude lance. Ailleurs, on ne la pose donc pas.
+  if [ "$CC_OS" = win32 ] && [ "$type" != ici ] && [ -n "${CORE:-}" ] && [ -z "${CC_LAYER_DIR:-}" ]; then
+    export MSYS2_ARG_CONV_EXCL='*' BALUCHON_ARGS_INTACTS=1
+  fi
   if [ "$type" = ici ]; then
     "$BIN" "$@"
   elif [ -n "${CORE:-}" ]; then
@@ -239,7 +246,10 @@ menu_launch() {
   gum style --foreground "$ORANGE" --bold --margin "1 0 1 3" "▶  Compte « $1 » — autorisations : $(mode_lire) — démarrage…"
   cc_vider_saisie
   launch "${2:-profil}" "$1"
-  if [ "$?" -eq 5 ]; then bad "Ce compte est déjà ouvert dans une autre fenêtre."; sleep 2; fi
+  case "$?" in
+    5) bad "Ce compte est déjà ouvert dans une autre fenêtre."; sleep 2 ;;
+    90) attendre_entree 3 ;;
+  esac
 }
 
 # ---------- entrées d'une couche ----------
@@ -654,6 +664,67 @@ do_partir() {
   exit "$code"
 }
 
+# Poste invité : fermer la fenêtre (croix, SIGHUP) ou tuer le wizard (SIGTERM)
+# doit effacer les connexions comme « Quitter ». quit_wizard désarme ce piège et
+# fait sa propre purge, qui affiche le résultat. Les sous-shells ( ) et $( ) ne
+# reçoivent pas ces pièges (bash les réinitialise).
+guest_purge_on_close() {
+  trap - EXIT HUP TERM
+  cc_purge_sessions >/dev/null 2>&1 || true
+}
+# Filet pour ce que les pièges ne voient pas (SIGKILL, fenêtre tuée par
+# l'OS) : un guetteur détaché, sourd à SIGHUP, efface dès que le wizard n'existe
+# plus. Après « Quitter », le wizard devient le shell (exec, même pid) : le
+# guetteur efface alors à la fermeture de ce shell — sans effet si déjà vide.
+guest_watchdog() {
+  local wpid=$$
+  ( trap '' HUP INT TERM
+    while kill -0 "$wpid" 2>/dev/null; do sleep 2; done
+    cc_purge_sessions ) </dev/null >/dev/null 2>&1 &
+  INVITE_GUET=$!
+}
+invite_armer() {
+  [ "$(host_trust)" = guest ] || return 0
+  trap guest_purge_on_close EXIT
+  trap 'guest_purge_on_close; exit 129' HUP
+  trap 'guest_purge_on_close; exit 143' TERM
+  guest_watchdog
+}
+# Le guetteur est retiré avec les pièges : sinon il effacerait, deux secondes plus tard, une session rouverte aussitôt.
+invite_desarmer() {
+  trap - EXIT HUP TERM
+  [ -z "${INVITE_GUET:-}" ] || kill -KILL "$INVITE_GUET" 2>/dev/null || true
+}
+# Une commande directe tient la même promesse que le menu : chez un invité, rien ne reste après Claude.
+invite_effacer() {
+  local rc=0
+  [ "$(host_trust)" = guest ] || return 0
+  cc_purge_sessions >/dev/null || rc=$?
+  invite_desarmer
+  case "$rc" in
+    0) echo "Connexions Claude effacées de cet ordinateur." >&2 ;;
+    2) echo "Une session Claude est encore ouverte ici : ferme-la, puis ouvre baluchon et choisis Quitter pour tout effacer." >&2 ;;
+    *) echo "Effacement INCOMPLET des connexions : ouvre baluchon et choisis Quitter avant de partir." >&2 ;;
+  esac
+  return "$rc"
+}
+# La question du menu, sans gum. Sans terminal, personne ne peut répondre : on refuse plutôt que de supposer.
+poste_demander() {
+  local r=""
+  [ -z "$(host_trust)" ] || return 0
+  if [ ! -t 0 ] || [ ! -t 2 ]; then
+    echo "Ouvre d'abord le menu Baluchon pour dire si cet ordinateur est à toi." >&2; return 2
+  fi
+  printf 'Cet ordinateur est-il à toi ? Non = tes connexions sont effacées à la fin. [o/n] ' >&2
+  read -r r || return 2
+  mkdir -p "$ROOT/config/.hosts" || return 2
+  case "$r" in
+    o|O|oui|Oui|OUI) echo trusted > "$ROOT/config/.hosts/$(host_key)" ;;
+    n|N|non|Non|NON) echo guest > "$ROOT/config/.hosts/$(host_key)" ;;
+    *) echo "Réponse attendue : o ou n." >&2; return 2 ;;
+  esac
+}
+
 compte_local_permis() {
   case "$(host_trust)" in
     trusted) return 0 ;;
@@ -740,17 +811,33 @@ AIDE
         unset CLAUDE_CONFIG_DIR CLAUDE_CODE_OAUTH_TOKEN
         export DISABLE_AUTOUPDATER=1
       else
-        [ -n "$(accounts)" ] || { compte_connu ""; return 2; }
+        [ -n "$(accounts)" ] || { echo "Aucun compte dans Baluchon. Tape baluchon pour en ajouter un." >&2; return 2; }
+        poste_demander || return 2
         cc_ensure_core >/dev/null 2>&1 || true
         if [ -z "$p" ]; then
           p="${CC_PROFILE:-}"
           [ -n "$p" ] || p="$(ccp_core accounts best 2>/dev/null | tr -d '\r\n')"
           [ -n "$p" ] || p="$(cc_active_profile)"
+          # Un seul compte : c'est lui, même s'il ne s'appelle pas « 1 ».
+          if [ -z "${CC_PROFILE:-}" ] && [ "$(accounts | wc -l | tr -d ' ')" = 1 ]; then p="$(accounts)"; fi
           compte_connu "$p" || return 2
         fi
       fi
       cc_ensure_binary
-      launch "$cmd" "$p" "$@" ;;
+      # Ctrl+C appartient à Claude ; ce script doit lui survivre pour effacer chez un invité.
+      trap '' INT
+      invite_armer
+      local rc=0
+      launch "$cmd" "$p" "$@" || rc=$?
+      if [ "$rc" = 5 ]; then
+        # L'autre fenêtre fera son propre effacement : le faire ici couperait la session en cours.
+        echo "Ce compte est déjà ouvert dans une autre fenêtre." >&2
+        [ "$(host_trust)" != guest ] || invite_desarmer
+        return 5
+      fi
+      [ "$rc" != 90 ] || rc=1
+      invite_effacer || [ "$rc" != 0 ] || rc=1
+      return "$rc" ;;
     *) inconnue "$cmd" ;;
   esac
 }
@@ -799,35 +886,13 @@ cc_ensure_binary
 cc_ensure_core 2>/dev/null || cc_log "mode dégradé : baluchon-core indisponible"
 ask_host_trust
 if [ -t 0 ] && mode_absent && [ "$(mode_lire)" = demander ]; then
-  mode_choisir || exit 1
+  # Échap ne ferme pas le menu : le choix prudent est retenu, et il se change dans « Autorisations ».
+  mode_choisir || mode_ecrire demander || true
 fi
 # Ordinateur de confiance : « baluchon » doit marcher dans un nouveau Terminal (voir cc_path_pose). Jamais chez un
 # invité. Un échec d'écriture ne bloque rien : « Quitter » donne alors le chemin complet.
 if [ "$(host_trust)" = trusted ]; then cc_path_pose || cc_log "PATH : réglage de la commande baluchon non écrit" 2>/dev/null || true; fi
-# Poste invité : fermer la fenêtre (croix, SIGHUP) ou tuer le wizard (SIGTERM)
-# doit effacer les connexions comme « Quitter ». quit_wizard désarme ce piège et
-# fait sa propre purge, qui affiche le résultat. Les sous-shells ( ) et $( ) ne
-# reçoivent pas ces pièges (bash les réinitialise).
-guest_purge_on_close() {
-  trap - EXIT HUP TERM
-  cc_purge_sessions >/dev/null 2>&1 || true
-}
-# Filet pour ce que les pièges ne voient pas (SIGKILL, fenêtre tuée par
-# l'OS) : un guetteur détaché, sourd à SIGHUP, efface dès que le wizard n'existe
-# plus. Après « Quitter », le wizard devient le shell (exec, même pid) : le
-# guetteur efface alors à la fermeture de ce shell — sans effet si déjà vide.
-guest_watchdog() {
-  local wpid=$$
-  ( trap '' HUP INT TERM
-    while kill -0 "$wpid" 2>/dev/null; do sleep 2; done
-    cc_purge_sessions ) </dev/null >/dev/null 2>&1 &
-}
-if [ "$(host_trust)" = guest ]; then
-  trap guest_purge_on_close EXIT
-  trap 'guest_purge_on_close; exit 129' HUP
-  trap 'guest_purge_on_close; exit 143' TERM
-  guest_watchdog
-fi
+invite_armer
 probe_all
 
 # ---------- boucle ----------

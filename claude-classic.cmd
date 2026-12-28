@@ -229,8 +229,11 @@ rem Ne jamais utiliser le texte du fichier comme argument de commande.
 set "MODE=demander"
 if exist "%ROOT%config\.mode" (
   for /f %%L in ('find /v /c "" ^< "%ROOT%config\.mode"') do if "%%L"=="1" (
-    findstr /x /c:"auto" "%ROOT%config\.mode" >nul && set "MODE=auto"
-    findstr /x /c:"libre" "%ROOT%config\.mode" >nul && set "MODE=libre"
+    rem set /p accepte les fins de ligne Unix, findstr /x non.
+    set "LU="
+    set /p LU=<"%ROOT%config\.mode"
+    if "!LU!"=="auto" set "MODE=auto"
+    if "!LU!"=="libre" set "MODE=libre"
   )
 ) else (
   if exist "%ROOT%overlay\LAYER" set "MODE=libre"

@@ -58,6 +58,12 @@ fn build_command(env: &Env, p: &ProfileDir, exe: &Path, args: &[OsString]) -> Co
     c.args(args)
         .env("CLAUDE_CONFIG_DIR", &p.cfg)
         .env("DISABLE_AUTOUPDATER", "1");
+    // Posées par le lanceur pour Git Bash, le temps de nous transmettre des arguments intacts. Héritées par Claude,
+    // elles empêcheraient SON Git Bash de convertir les chemins des programmes Windows.
+    if std::env::var_os("BALUCHON_ARGS_INTACTS").is_some() {
+        c.env_remove("BALUCHON_ARGS_INTACTS")
+            .env_remove("MSYS2_ARG_CONV_EXCL");
+    }
     match token_for_child(env, p) {
         Some(t) => {
             c.env("CLAUDE_CODE_OAUTH_TOKEN", t.expose_secret());
