@@ -181,11 +181,11 @@ mode_ecrire() {
 }
 mode_choisir() {
   local choix
-  choix="$(gum choose --header "Autorisations" --cursor.foreground "$ORANGE" \
-    "Demander avant d'agir" "Auto" "Libre (sans confirmation)")" || return 1
+  choix="$(gum choose --header "Claude peut modifier des fichiers et lancer des commandes. Comment ?" --cursor.foreground "$ORANGE" \
+    "Demander avant d'agir (conseillé)" "Auto : un contrôle bloque ce qui paraît risqué" "Libre : tout est permis, sans question")" || return 1
   case "$choix" in
     Demander*) mode_ecrire demander ;;
-    Auto) mode_ecrire auto ;;
+    Auto*) mode_ecrire auto ;;
     Libre*) mode_ecrire libre ;;
     *) return 1 ;;
   esac
@@ -570,7 +570,7 @@ host_trust() { cat "$ROOT/config/.hosts/$(host_key)" 2>/dev/null; }
 ask_host_trust() {
   [ -n "$(host_trust)" ] && return 0
   mkdir -p "$ROOT/config/.hosts"
-  if gum confirm "Cet ordinateur ($(hostname)) est-il à toi ? (Non = tes connexions sont effacées en quittant)" --affirmative "Oui, à moi" --negative "Non" --selected.background "$ORANGE"; then
+  if gum confirm "Cet ordinateur est-il à toi ?"$'\n'"Non : tes connexions seront effacées en quittant." --affirmative "Oui, à moi" --negative "Non" --selected.background "$ORANGE"; then
     echo trusted > "$ROOT/config/.hosts/$(host_key)"
   else echo guest > "$ROOT/config/.hosts/$(host_key)"; fi
 }
