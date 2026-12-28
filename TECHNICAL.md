@@ -169,42 +169,6 @@ répond `action<TAB>demander` avec un code (`copier`, `remplacer`, `remplacer-pe
 script demande et rappelle avec `--accord <code>`, le noyau revérifie. `--yes` vaut pour `copier` et
 `remplacer`, jamais pour une perte.
 
-### Reprendre les réglages d'un compte
-
-`settings copy <de> <vers> [--machine] [--accord code]` (commande `baluchon reglages copier`). Même
-dialogue en deux temps que `resume` : le code résume la liste des fichiers, leur nouveau contenu et
-celui qu'ils remplacent ; si quoi que ce soit a changé, rien n'est écrit.
-
-- **Liste de ce qui est pris**, jamais « tout sauf » : `settings.json`, `CLAUDE.md`,
-  `keybindings.json`, `skills/`, `agents/`, `commands/`, `output-styles/`, `rules/`, `themes/`,
-  `plugins/{installed_plugins.json, known_marketplaces.json, cache/, marketplaces/}`. Aucun lien
-  symbolique n'est suivi à l'origine, aucun n'est traversé en écriture à l'arrivée.
-- **`settings.json` par liste de réglages** (`KEPT`) : un réglage nouveau de Claude reste dans le
-  compte d'origine tant qu'il n'y est pas ajouté. Dans `env` et `headers`, seuls passent un
-  interrupteur, un petit nombre ou le nom d'une variable.
-- **Clés** (`core/src/secrets.rs`) : préfixes connus, clés privées, jetons de webhook, identifiants
-  dans une adresse, valeur annoncée par un nom (`token=`, `--api-key`, `Bearer`), et, dans les
-  réglages seulement, longue suite sans forme, mot de passe sans chiffre (`--password=`,
-  `SMTP_PASS=`, `sshpass -p`). Un champ JSON est retiré, un fichier texte entier est
-  écarté. Fichiers de clés (`.env`, `*.pem`, `credentials.*`…) écartés sur leur nom ; archives, bases
-  et fichiers de plus de 20 Mo écartés faute de pouvoir les relire. **Limite** : passent un secret
-  écrit en prose, sans forme, et un mot de passe collé à une option qu'aucun nom n'annonce
-  (`mysql -pXXX`).
-- Réglages et listes d'extensions sont fusionnés avec ceux du compte d'arrivée ; les chemins des
-  extensions sont réécrits vers lui. Refusé si une fenêtre est ouverte sur le compte d'arrivée.
-- La barre Baluchon reste propre au compte. La copie conserve la barre de destination. Les
-  compétences en lien, la corbeille et les fichiers auxiliaires du système sont écartés.
-- L'aperçu distribue les lectures sur huit fils au plus. Les fichiers ordinaires identiques
-  sont comptés dès la comparaison des empreintes. Après une seconde, un terminal reçoit
-  le nombre de fichiers examinés sur le total, sur la sortie d'erreur.
-- Après accord, le noyau prend le verrou exclusif et vérifie l'espace libre. Il prépare les
-  fichiers sur le volume d'arrivée et relit les originaux sauvegardés dans
-  `.baluchon-reglages-avant`. Il écrit ensuite `.baluchon-reglages-journal.json` et compare
-  chaque destination à l'état attendu juste avant le renommage. En cas d'interruption,
-  la copie suivante, une modification de la barre ou le lancement du compte rétablit les
-  fichiers déjà remplacés sous verrou exclusif. Une modification extérieure constatée
-  pendant la restauration suspend celle-ci et conserve le journal et les sauvegardes.
-
 ### La barre sous la conversation
 
 `bar render|on|off|show` (commande `baluchon barre [activer|retirer] [compte]`). `on` écrit

@@ -288,7 +288,6 @@ pub fn run(env: &Env, deps: &Deps, root: &Root, opts: &RunOpts) -> Result<i32> {
         }
     }
     if guard.exclusive() {
-        crate::settings::recover(&p)?;
         crate::bar::repair_locked(root, &p);
     }
     guard.partager()?;

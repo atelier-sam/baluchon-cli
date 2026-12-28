@@ -107,11 +107,6 @@ pub enum Cmd {
         #[command(subcommand)]
         action: crate::bar::BarCmd,
     },
-    /// Les réglages d'un compte, repris dans un autre.
-    Settings {
-        #[command(subcommand)]
-        action: crate::settings::SettingsCmd,
-    },
     /// Compare ce que lit baluchon-core avec `claude auth status` (détecte une divergence).
     Doctor {
         /// Un seul profil (sinon tous).
@@ -589,7 +584,6 @@ pub fn dispatch_with(
         Cmd::Folder { action } => crate::folder::run(&env, &ext, &root, action),
         Cmd::Conversations(a) => crate::history::list(&env, &root, &a),
         Cmd::Resume(a) => crate::history::resume(&env, &ext, &root, &a),
-        Cmd::Settings { action } => crate::settings::run(&env, &root, action),
         Cmd::Bar { action } => crate::bar::run(&root, action),
         Cmd::Completion { shell } => {
             let mut dir = crate::folder::plain_path(root.as_str());

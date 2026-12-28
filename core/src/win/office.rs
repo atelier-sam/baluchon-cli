@@ -539,7 +539,31 @@ impl OfficeHost for RealHost<'_> {
 }
 
 #[cfg(windows)]
-use crate::atomic::free_bytes;
+fn free_bytes(dir: &Path) -> std::io::Result<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let wide: Vec<u16> = dir
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut avail = 0u64;
+    // SAFETY : `wide` est terminé par un zéro et vit pendant l'appel ; les autres
+    // sorties sont facultatives (pointeurs nuls).
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            wide.as_ptr(),
+            &mut avail,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(avail)
+    }
+}
 
 /// Hôte de test simulé (`CCP_FAKE_WINDOWS`) : `CCP_FAKE_FREE_BYTES` fixe l'espace libre.
 #[cfg(not(windows))]

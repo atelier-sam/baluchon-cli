@@ -9,14 +9,14 @@ use crate::atomic::write_checked;
 use crate::env::now_s;
 use crate::error::{CcpError, Result};
 use crate::folder;
+use crate::lock::{self, Acquire};
 use crate::root::{Profile, ProfileDir, Root};
-use crate::settings::{edit_guard, read_optional};
 use crate::{cache, timefmt};
 use clap::Subcommand;
 use jiff::tz::TimeZone;
 use serde_json::{json, Map, Value};
 use std::fs;
-use std::io::{BufReader, IsTerminal, Read};
+use std::io::{self, BufReader, IsTerminal, Read};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -194,22 +194,6 @@ fn generated(c: &str) -> bool {
     }) && unquote(root).is_some()
 }
 
-pub(crate) fn local_bar(dir: &Path, c: &str) -> bool {
-    if generated(c) {
-        return true;
-    }
-    // Une édition peut donner un autre nom au noyau. La commande mémorisée
-    // fait foi aussi dans ce cas. Une sauvegarde douteuse reste sur place.
-    match read_optional(&dir.join(BEFORE)) {
-        Ok(None) => false,
-        Ok(Some(bytes)) => serde_json::from_slice::<Value>(&bytes).map_or(true, |v| {
-            v.get("commande").and_then(Value::as_str) == Some(c)
-                || v.get("transition").and_then(Value::as_str) == Some(c)
-        }),
-        Err(_) => true,
-    }
-}
-
 struct Document {
     path: PathBuf,
     bytes: Option<Vec<u8>>,
@@ -243,7 +227,7 @@ impl Document {
     fn save(&mut self, other: &Self) -> Result<()> {
         let mut bytes = serde_json::to_vec_pretty(&self.map).map_err(std::io::Error::other)?;
         bytes.push(b'\n');
-        write_checked(&self.path, &bytes, None, || {
+        write_checked(&self.path, &bytes, || {
             other.unchanged()?;
             self.unchanged()
         })?;
@@ -453,5 +437,28 @@ pub fn run(root: &Root, cmd: BarCmd) -> Result<i32> {
         BarCmd::On { account, replace } => on(root, account.as_deref(), replace),
         BarCmd::Off { account } => off(root, account.as_deref()),
         BarCmd::Show => state(root),
+    }
+}
+
+/// Ne jamais confondre une erreur de lecture et un fichier absent.
+fn read_optional(path: &Path) -> Result<Option<Vec<u8>>> {
+    match fs::symlink_metadata(path) {
+        Ok(m) if m.is_file() => Ok(Some(fs::read(path)?)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Ok(_) => Err(CcpError::Internal(
+            "fichier attendu, lien ou dossier trouvé".into(),
+        )),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn edit_guard(p: &ProfileDir) -> Result<lock::SessionGuard> {
+    match lock::try_acquire(p) {
+        Acquire::Got(g) => Ok(g),
+        Acquire::Busy => Err(CcpError::SessionBusy(format!(
+            "« {} » est occupé, ferme ses fenêtres puis recommence",
+            p.name
+        ))),
+        Acquire::Unsupported(why) => Err(CcpError::Internal(format!("{why} : écriture refusée"))),
     }
 }

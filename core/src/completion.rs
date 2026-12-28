@@ -15,7 +15,7 @@ pub enum Shell {
 }
 
 const NAMES: [&str; 4] = ["baluchon", "ccp", "baluchon1", "ccp1"];
-const COMMANDS: &str = "lancer ici comptes dossier conversations reprendre reglages barre \
+const COMMANDS: &str = "lancer ici comptes dossier conversations reprendre barre \
                         completion mode maj diagnostic aide version";
 /// Dans une liste de mots : les noms de comptes, relus à chaque appui.
 const ACCOUNTS: &str = "@";
@@ -27,10 +27,6 @@ const RULES: &[(&str, &str, &str)] = &[
     ("dossier", "2", "@ oublier --liste"),
     ("conversations", "*", "--tout --json --limite"),
     ("reprendre", "*", "--avec --oui"),
-    ("reglages", "2", "copier"),
-    ("reglages", "3", "@ ordinateur"),
-    ("reglages", "4", "@"),
-    ("reglages", "*", "--oui"),
     ("barre", "2", "activer retirer"),
     ("barre", "3", "@"),
     ("barre", "*", "--oui"),

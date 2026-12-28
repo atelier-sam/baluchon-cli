@@ -6,7 +6,6 @@
 - Lie un dossier à un compte avec `baluchon dossier` : `baluchon lancer` prend ensuite ce compte.
 - Retrouve tes conversations avec `baluchon conversations` et reprends-les avec `baluchon reprendre`, même avec un autre compte.
 - Le menu propose « Reprendre une conversation ».
-- Copie les réglages, consignes, compétences et extensions d’un compte dans un autre avec `baluchon reglages copier`, sans aucune connexion ni clé.
 - Si ton Mac est déjà sur Tailscale, la connexion à distance peut le joindre directement, avec la même vérification.
 - Affiche sous la conversation le compte et ses quotas avec `baluchon barre activer`.
 - La touche Tab complète les commandes et les noms de comptes (`baluchon completion`).
