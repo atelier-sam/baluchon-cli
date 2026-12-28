@@ -132,7 +132,7 @@ fn cached(p: &ProfileDir, now: i64, tz: &TimeZone) -> Option<(Vec<String>, Strin
 
 fn line(p: &ProfileDir, input: Option<&Value>) -> String {
     let now = now_s();
-    let mut parts = vec![baluchon_texte::assainir(p.name.as_str(), 40).to_string()];
+    let mut parts = vec![baluchon_texte::assainir(p.name.as_str(), 40)];
     let fresh = live(input, now);
     if !fresh.is_empty() {
         parts.extend(fresh);
