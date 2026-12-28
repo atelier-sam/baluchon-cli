@@ -190,6 +190,9 @@ pub struct DiscoverArgs {
     /// Un email par ligne pour les comptes de la machine absents du portable.
     #[arg(long, conflicts_with = "format")]
     pub missing: bool,
+    /// Adresse du compte local utilisable, même si Baluchon le connaît déjà.
+    #[arg(long, conflicts_with_all = ["missing", "format"])]
+    pub machine: bool,
 }
 
 /// stdout sans panique si le lecteur ferme le tube (`| head -1`).
@@ -333,6 +336,25 @@ fn cmd_discover(
     a: &DiscoverArgs,
 ) -> Result<i32> {
     let inv = discover::scan(env, &**ext, root);
+    if a.machine {
+        use discover::{LoginState, Origin};
+        for login in &inv.logins {
+            if login.origin == Origin::Machine
+                && matches!(
+                    login.state,
+                    LoginState::Valid | LoginState::Renewable | LoginState::LongToken
+                )
+            {
+                if let Some(email) = &login.email {
+                    if email.contains('@') && !email.chars().any(char::is_control) {
+                        out(&format!("{email}\n"))?;
+                    }
+                }
+                break;
+            }
+        }
+        return Ok(0);
+    }
     if a.missing {
         let mut s = String::new();
         for e in discover::missing_emails(&inv) {

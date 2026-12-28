@@ -177,12 +177,12 @@ vrai_si "I5. sans note (installation d'avant 3.1.5) : rien n'est retiré" test -
 rmdir "$HOME/.cloudflared"
 
 # ── H. « Lancer le compte par défaut » : seulement un compte de l'inventaire ──
-defaut_offert() { local active="$1"; [ -n "$active" ] && accounts | grep -qxF -- "$active"; }
+defaut_offert() { local active="$1"; [ -n "$active" ] && accounts | grep -xF -- "$active" >/dev/null; }
 mkdir -p "$ROOT/config/1"; ln -s "$T" "$ROOT/config/lien"
 r=""; defaut_offert "" && r="${r}vide "; defaut_offert lien && r="${r}lien "; defaut_offert remote && r="${r}remote "
 defaut_offert 1 && r="${r}1"
 egal "H1. ACTIVE vide, lien ou réservé : pas d'entrée « par défaut » ; un vrai compte : oui" "1" "$r"
-vrai_si "H2. la condition du menu est bien celle-là" grep -qF 'if [ -n "$active" ] && accounts | grep -qxF -- "$active"' "$SRC/Claude.command"
+vrai_si "H2. la condition du menu est bien celle-là" grep -qF 'if [ -n "$active" ] && accounts | grep -xF -- "$active" >/dev/null' "$SRC/Claude.command"
 
 export PATH="$PATH_ORIG"
 printf '\n%d ok, %d ko\n' "$OK" "$KO"

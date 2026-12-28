@@ -183,7 +183,7 @@ impl Root {
     /// le slash final est retiré, et la forme MSYS convertie sous Windows.
     pub fn new(raw: &str, style: PathStyle) -> Result<Root> {
         if raw.trim().is_empty() {
-            return Err(CcpError::Usage("racine du portable vide".into()));
+            return Err(CcpError::Usage("racine de Baluchon vide".into()));
         }
         let converted = if style == PathStyle::Windows {
             to_windows_path(raw)
@@ -222,7 +222,7 @@ impl Root {
             }
         }
         Err(CcpError::Usage(
-            "racine du portable introuvable : passe --root <dossier>, ou définis CCP_ROOT, \
+            "racine de Baluchon introuvable : passe --root <dossier>, ou définis CCP_ROOT, \
              ou lance baluchon-core depuis <racine>/bin/<plateforme>/"
                 .into(),
         ))

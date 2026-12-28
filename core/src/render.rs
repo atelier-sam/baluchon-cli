@@ -367,7 +367,7 @@ pub fn status_table(
 ) -> String {
     let accounts = &report.accounts;
     if accounts.is_empty() {
-        return "Aucun compte dans ce portable.\n".to_string();
+        return "Aucun compte dans Baluchon.\n".to_string();
     }
     let rec = report.recommended.as_deref();
     let mut out = String::new();
@@ -593,9 +593,9 @@ pub fn discover_table(
                     "{}  ·  {}",
                     st.text,
                     if f.in_portable {
-                        "dans le portable"
+                        "dans Baluchon"
                     } else {
-                        "hors du portable"
+                        "hors de Baluchon"
                     }
                 ),
                 width.saturating_sub(5),

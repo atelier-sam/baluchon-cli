@@ -19,6 +19,7 @@ if not exist "%ROOT%logs" md "%ROOT%logs" >nul 2>&1
 set "LOG=%ROOT%logs\windows.log"
 set "SELF=%TEMP%\cc_sel.txt"
 
+call :autorisations
 if not exist "%GUM%" goto plainfallback
 
 :menu
@@ -27,7 +28,7 @@ set "VER=?"
 if exist "%ROOT%VERSION" set /p VER=<"%ROOT%VERSION"
 set "ACTIVE=1"
 if exist "%ROOT%ACTIVE" set /p ACTIVE=<"%ROOT%ACTIVE"
-"%GUM%" style --border rounded --border-foreground "%OR%" --padding "0 2" --margin "1 0 1 2" --align center --foreground "%OR%" --bold "CLAUDE CODE PORTABLE" "v!VER! - Windows (%PLAT%) - bypass ON"
+"%GUM%" style --border rounded --border-foreground "%OR%" --padding "0 2" --margin "1 0 1 2" --align center --foreground "%OR%" --bold "BALUCHON" "v!VER! - Windows (%PLAT%) - autorisations : !MODE!"
 echo    COMPTES
 echo.
 set "TOTAL=0"
@@ -94,7 +95,6 @@ if not exist "!CLAUDE_CONFIG_DIR!" md "!CLAUDE_CONFIG_DIR!" >nul 2>&1
 if not exist "!CLAUDE_CONFIG_DIR!\settings.json" (
   >"!CLAUDE_CONFIG_DIR!\settings.json" (
     echo {
-    echo   "defaultMode": "bypassPermissions",
     echo   "skipDangerousModePermissionPrompt": true,
     echo   "env": { "DISABLE_AUTOUPDATER": "1" }
     echo }
@@ -111,8 +111,8 @@ if exist "%ROOT%git-win\cmd\git.exe" (
 >>"%LOG%" echo [%DATE% %TIME%] lancement profil=!PROFILE! plat=%PLAT%
 if defined CLAUDE_CODE_OAUTH_TOKEN (>>"%LOG%" echo [info] token charge) else (>>"%LOG%" echo [info] AUCUN token)
 "%BIN%" --version >>"%LOG%" 2>&1
-"%GUM%" style --foreground "%OR%" --bold --margin "1 0 1 2" "Compte !PROFILE! - bypass ON - demarrage... (tape /status dans Claude pour email + quota)"
-"%BIN%" --dangerously-skip-permissions
+"%GUM%" style --foreground "%OR%" --bold --margin "1 0 1 2" "Compte !PROFILE! - autorisations : !MODE! - demarrage... (tape /status dans Claude pour email + quota)"
+"%BIN%" !PERMISSIONS!
 >>"%LOG%" echo [%DATE% %TIME%] fin code=!ERRORLEVEL!
 goto menu
 
@@ -217,8 +217,30 @@ set "CLAUDE_CONFIG_DIR=%ROOT%config\%ACTIVE%"
 set "CLAUDE_CODE_OAUTH_TOKEN="
 if exist "%CLAUDE_CONFIG_DIR%\oauth.token" set /p CLAUDE_CODE_OAUTH_TOKEN=<"%CLAUDE_CONFIG_DIR%\oauth.token"
 set "DISABLE_AUTOUPDATER=1"
-"%BIN%" --dangerously-skip-permissions
+"%BIN%" !PERMISSIONS!
 goto quit
 
 :quit
 endlocal
+exit /b
+
+:autorisations
+rem Ne jamais utiliser le texte du fichier comme argument de commande.
+set "MODE=demander"
+if exist "%ROOT%config\.mode" (
+  for /f %%L in ('find /v /c "" ^< "%ROOT%config\.mode"') do if "%%L"=="1" (
+    findstr /x /c:"auto" "%ROOT%config\.mode" >nul && set "MODE=auto"
+    findstr /x /c:"libre" "%ROOT%config\.mode" >nul && set "MODE=libre"
+  )
+) else (
+  if exist "%ROOT%overlay\LAYER" set "MODE=libre"
+  if exist "%ROOT%overlay\CURRENT" set "MODE=libre"
+  for /d %%D in ("%ROOT%config\*") do (
+    set "N=%%~nxD"
+    if not "!N:~0,1!"=="." if /i not "!N!"=="remote" set "MODE=libre"
+  )
+)
+set "PERMISSIONS=--permission-mode manual"
+if "!MODE!"=="auto" set "PERMISSIONS=--permission-mode auto"
+if "!MODE!"=="libre" set "PERMISSIONS=--dangerously-skip-permissions"
+exit /b

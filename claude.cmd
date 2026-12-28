@@ -14,11 +14,12 @@ if not exist "%BASH%" (
   echo.
   echo Git portable introuvable. Lance la version batch : claude-classic.cmd
   echo.
-  pause
+  if "%~1"=="" pause
   exit /b 1
 )
 set "ROOTU=%ROOT:\=/%"
 set "R=%ROOT:~0,-1%"
+if not "%~1"=="" goto commande
 REM Git bash met parfois des dizaines de secondes a demarrer la premiere fois : un mot tout de suite.
 echo.
 echo   Ouverture du menu, un instant...
@@ -56,3 +57,7 @@ if not "%RC%"=="0" (
   pause
 )
 exit /b %RC%
+
+:commande
+"%BASH%" --login "%ROOTU%Claude.command" %*
+exit /b %ERRORLEVEL%

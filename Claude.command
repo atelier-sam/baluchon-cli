@@ -9,23 +9,15 @@
 #  dégradé : liste des comptes + lancement direct.
 # ============================================================
 set -uo pipefail
+BALUCHON_VERSION=3.2.0
 # Un mot à l'écran avant les vérifications (claude.cmd l'a déjà dit sous Windows).
-[ -n "${CC_OUVERTURE_DITE:-}" ] || printf '\n  Ouverture du menu, un instant…\n'
+[ "$#" -gt 0 ] || [ -n "${CC_OUVERTURE_DITE:-}" ] || printf '\n  Ouverture du menu, un instant…\n'
 unset CC_OUVERTURE_DITE
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/common.sh
 . "$ROOT/lib/common.sh"
 cc_detect_platform
-# Une note « tag latest » (mise à jour jouée par une version d'avant 3.1.5) : l'en-tête retrouve « Baluchon 3.1.x ».
-cc_release_retag >/dev/null 2>&1 || true
-# Le wizard ne doit pas mourir quand on fait Ctrl+C dans Claude (le signal va à
-# tout le groupe de processus). On l'ignore ici ; chaque enfant (baluchon-core, ssh,
-# winget…) est lancé avec Ctrl+C rétabli (ccp_core / sub()).
-trap '' INT
 sub() { ( trap - INT; "$@" ); }
-
-cc_ensure_gum >/dev/null 2>&1 || true
-GUMBIN="${CC_GUM:-$ROOT/tools/gum/$PLAT/gum$EXE}"
 
 ORANGE="#D84D2B"; DG="244"; OK="42"; ERRC="203"; WARNC="214"
 aD=$'\033[2m'; aR=$'\033[0m'; aO=$'\033[38;2;216;77;43m'; aB=$'\033[1m'
@@ -124,8 +116,8 @@ render() {
   local c pw status stable banner=""
   c="$(cols)"; pw=$((c-6)); [ "$pw" -gt 76 ] && pw=76; [ "$pw" -lt 24 ] && pw=24
   # Deux lignes : les versions (Baluchon, édition, Claude), puis la machine. Étroit : la version de Baluchon seule.
-  if [ "$c" -ge 54 ]; then status="$(versions_str)"$'\n'"$(os_label) · $(free_space) libres · bypass ON"
-  else status="$(baluchon_ver)"; status="${status:+v$status · }bypass ON"; fi
+  if [ "$c" -ge 54 ]; then status="$(versions_str)"$'\n'"$(os_label) · $(free_space) libres · autorisations : $(mode_lire)"
+  else status="$(baluchon_ver)"; status="${status:+v$status · }autorisations : $(mode_lire)"; fi
   stable="$(cc_claude_stable_cached 2>/dev/null)"
   if [ -n "$stable" ] && [ "$stable" != "$(ver_str)" ]; then banner="⬆ Claude $stable disponible — menu « Mettre à jour »"; fi
   # Une couche posée mais inutilisable est dite à chaque écran, jamais seulement dans le journal.
@@ -146,47 +138,108 @@ render() {
 # liste vide, on montre ce que la machine connaît déjà et l'action à faire.
 # MACHINE_MISSING est mis à jour ici et lu par le menu principal.
 MACHINE_MISSING=0
+nombre_comptes() {
+  if [ "$MACHINE_MISSING" = 1 ]; then echo "1 compte trouvé"; else echo "$MACHINE_MISSING comptes trouvés"; fi
+}
 render_empty() {
   local miss
-  miss="$("$CORE" --root "$ROOT" accounts discover --missing 2>/dev/null)"
+  [ "$(host_trust)" = trusted ] || { MACHINE_MISSING=0; render_accounts_fallback; return; }
+  miss="$(ccp_core accounts discover --missing 2>/dev/null)"
   MACHINE_MISSING="$(printf '%s\n' "$miss" | grep -c '@' || true)"
   printf '   %s%sCOMPTES%s\n' "$aB" "$aO" "$aR"
-  printf '     Aucun compte dans ce portable pour l'"'"'instant.\n'
+  printf '     Aucun compte dans Baluchon pour l'"'"'instant.\n'
   if [ "$MACHINE_MISSING" -gt 0 ]; then
-    printf '     %s%s compte(s) Claude trouvé(s) sur cet ordinateur :%s\n' "$aD" "$MACHINE_MISSING" "$aR"
+    printf '     %s%s sur cet ordinateur :%s\n' "$aD" "$(nombre_comptes)" "$aR"
     printf '%s\n' "$miss" | grep '@' | sed "s/^/       • /"
-    printf '     %s→ « Réindexer mes comptes » : une connexion navigateur par compte, puis statut et quota ici.%s\n' "$aD" "$aR"
+    printf '     %s→ « Retrouver mes comptes » : une connexion navigateur par compte, puis statut et quota ici.%s\n' "$aD" "$aR"
   else
     printf '     %s→ « Ajouter un compte » : connexion navigateur, puis statut et quota ici.%s\n' "$aD" "$aR"
   fi
 }
 
 # ---------- lancement ----------
-launch() {
-  local p="$1" cfg rc
-  [ -n "$p" ] || p="$(cc_active_profile)"
-  clear 2>/dev/null || true
-  cfg="$ROOT/config/$p"; cc_write_settings "$cfg"
-  cc_log "=== lancement profil=$p ==="
-  # Le menu reste ouvert longtemps : l'empreinte du binaire est relue JUSTE avant de le lancer.
-  cc_bin_verifie || { bad "Le binaire Claude ne correspond plus à ce qui a été vérifié : rien n'est lancé."; sleep 3; return 1; }
-  cc_saisie_muette
-  gum style --foreground "$ORANGE" --bold --margin "1 0 1 3" "▶  Compte « $p » — bypass ON — démarrage…   (/status dans Claude = vue native)"
-  cc_vider_saisie
-  if [ -n "${CORE:-}" ]; then
-    ccp_core run "$p" --claude "$BIN" -- --dangerously-skip-permissions; rc=$?
-    if [ "$rc" -eq 5 ]; then bad "Ce compte est déjà ouvert dans une autre fenêtre."; sleep 2; fi
+mode_absent() { [ ! -e "$ROOT/config/.mode" ] && [ ! -L "$ROOT/config/.mode" ]; }
+mode_lire() {
+  local f="$ROOT/config/.mode" m=""
+  if mode_absent; then
+    cc_layer_resolve || true
+    if [ -n "${CC_LAYER_DIR:-}" ] || [ -n "$(accounts)" ]; then echo libre; return; fi
+  elif [ -f "$f" ] && [ ! -L "$f" ]; then
+    # Un fichier tronqué, binaire ou de plusieurs lignes ne doit jamais accorder le mode libre.
+    if ! IFS= read -r -d '' -n 16 m 2>/dev/null < "$f"; then
+      case "${m%$'\n'}" in auto|libre) echo "${m%$'\n'}"; return ;; esac
+    fi
+  fi
+  echo demander
+}
+mode_ecrire() {
+  if [ -L "$ROOT/config" ] || ! mkdir -p "$ROOT/config" ||
+     ! printf '%s\n' "$1" | cc_ecrire "$ROOT/config/.mode"; then
+    cc_warn "Impossible d'enregistrer les autorisations."
+    return 1
+  fi
+}
+mode_choisir() {
+  local choix
+  choix="$(gum choose --header "Autorisations" --cursor.foreground "$ORANGE" \
+    "Demander avant d'agir" "Auto" "Libre (sans confirmation)")" || return 1
+  case "$choix" in
+    Demander*) mode_ecrire demander ;;
+    Auto) mode_ecrire auto ;;
+    Libre*) mode_ecrire libre ;;
+    *) return 1 ;;
+  esac
+}
+
+# Le compte local ne passe jamais par un profil, même si son adresse est aussi dans Baluchon.
+launch() (
+  local type="$1" p="$2" cfg rc mode
+  mode="$(mode_lire)"
+  shift 2
+  trap - INT
+  export DISABLE_AUTOUPDATER=1
+  unset CLAUDE_CONFIG_DIR CLAUDE_CODE_OAUTH_TOKEN
+  if [ "$type" = ici ]; then
+    compte_local_permis || return 2
   else
-    # Repli sans noyau : lancement direct (le statut ne sera pas lu).
-    export CLAUDE_CONFIG_DIR; CLAUDE_CONFIG_DIR="$(cc_winpath "$cfg")"
-    unset CLAUDE_CODE_OAUTH_TOKEN
-    if [ ! -f "$cfg/.credentials.json" ] && [ -f "$cfg/oauth.token" ]; then
+    valid_name "$p" && [ ! -L "$ROOT/config" ] && [ ! -L "$ROOT/config/$p" ] || return 2
+    cfg="$ROOT/config/$p"
+    cc_write_settings "$cfg" || return 1
+  fi
+  # auth login est une sous-commande, sans session interactive à autoriser.
+  if [ "$type" != connexion ]; then
+    case "$mode" in
+      libre) set -- --dangerously-skip-permissions "$@" ;;
+      auto) set -- --permission-mode auto "$@" ;;
+      *) set -- --permission-mode manual "$@" ;;
+    esac
+  fi
+  cc_bin_verifie || return 1
+  # Git Bash convertirait aussi les arguments de Claude qui ressemblent à des chemins.
+  if [ "$CC_OS" = win32 ]; then export MSYS2_ARG_CONV_EXCL='*'; fi
+  if [ "$type" = ici ]; then
+    "$BIN" "$@"
+  elif [ -n "${CORE:-}" ]; then
+    ROOT="$(cc_winpath "$ROOT")" ccp_core run "$p" --claude "$(cc_winpath "$BIN")" -- "$@"
+  else
+    export CLAUDE_CONFIG_DIR="$(cc_winpath "$cfg")"
+    if [ "$type" != connexion ] && [ ! -f "$cfg/.credentials.json" ] && [ -f "$cfg/oauth.token" ]; then
       CLAUDE_CODE_OAUTH_TOKEN="$(tr -d ' \r\n' < "$cfg/oauth.token")"; export CLAUDE_CODE_OAUTH_TOKEN
     fi
-    sub "$BIN" --dangerously-skip-permissions; rc=$?
-    unset CLAUDE_CONFIG_DIR CLAUDE_CODE_OAUTH_TOKEN
+    "$BIN" "$@"
   fi
+  rc=$?
   cc_log "claude terminé (code $rc)"
+  return "$rc"
+)
+
+menu_launch() {
+  clear 2>/dev/null || true
+  cc_saisie_muette
+  gum style --foreground "$ORANGE" --bold --margin "1 0 1 3" "▶  Compte « $1 » — autorisations : $(mode_lire) — démarrage…"
+  cc_vider_saisie
+  launch "${2:-profil}" "$1"
+  if [ "$?" -eq 5 ]; then bad "Ce compte est déjà ouvert dans une autre fenêtre."; sleep 2; fi
 }
 
 # ---------- entrées d'une couche ----------
@@ -234,13 +287,10 @@ LOGIN_EMAIL=""
 login_profile() {
   local name="$1" want="${2:-}" cfg="$ROOT/config/$1"
   LOGIN_EMAIL=""
-  mkdir -p "$cfg"; cc_write_settings "$cfg"
   cc_saisie_muette   # la réponse du terminal au gum qui suit ne s'affiche pas (voir lib/common.sh)
   note "Une page de connexion va s'ouvrir dans le navigateur.${want:+ Connecte-toi avec : $want}"
-  cc_bin_verifie || { cc_vider_saisie; bad "Le binaire Claude ne correspond plus à ce qui a été vérifié : connexion non lancée."; return 1; }
-  cc_vider_saisie   # sinon cette réponse se tape dans « Paste code here » de `claude auth login`
-  if [ -n "${CORE:-}" ]; then ccp_core run "$name" --claude "$BIN" -- auth login
-  else CLAUDE_CONFIG_DIR="$(cc_winpath "$cfg")" sub "$BIN" auth login; fi
+  cc_vider_saisie
+  launch connexion "$name" auth login || return 1
   [ -n "${CORE:-}" ] && LOGIN_EMAIL="$(ccp_core accounts email "$name" 2>/dev/null | tr -d '\r\n')"
   if [ -z "$LOGIN_EMAIL" ] && [ ! -f "$cfg/.credentials.json" ]; then
     return 1
@@ -254,12 +304,14 @@ login_profile() {
 
 add_account() {
   title "AJOUTER / RECONNECTER UN COMPTE"
-  local name
+  local name nouveau=0
   name="$(gum input --header "Nom du compte (ex : 1, 2, perso, travail)" --placeholder "1" --cursor.foreground "$ORANGE")" || return
   valid_name "$name" || { bad "Nom invalide (lettres, chiffres, - et _ seulement)."; sleep 2; return; }
   # Une seule route : la connexion navigateur de `claude`. Le wizard ne demande, ne reçoit ni
   # ne range jamais un jeton collé par l'utilisateur (un jeton se copie, se perd et se révoque).
+  [ -e "$ROOT/config/$name" ] || nouveau=1
   if ! login_profile "$name"; then
+    if [ "$nouveau" = 0 ]; then bad "Connexion non aboutie. Profil conservé."; sleep 2; return; fi
     [ -n "$LOGIN_EMAIL" ] || { bad "Connexion non aboutie : profil « $name » retiré."; rm -rf "${ROOT:?}/config/$name"; sleep 2; return; }
   fi
   printf '%s' "$name" | cc_ecrire "$ROOT/ACTIVE" || true   # cc_ecrire : jamais d'écriture à travers un lien
@@ -270,14 +322,15 @@ add_account() {
 # Réindexation : inventaire (lecture seule) des logins Claude de cet ordinateur,
 # puis reconnexion fraîche dans le portable de ceux qui manquent.
 reindex() {
-  title "RÉINDEXER LES COMPTES DE CET ORDINATEUR"
+  compte_local_permis 2>/dev/null || { bad "Recherche des comptes désactivée sur un poste invité."; pause_key; return; }
+  title "RETROUVER MES COMPTES"
   [ -n "${CORE:-}" ] || { bad "Nécessite le noyau baluchon-core."; pause_key; return; }
   ccp_core accounts discover --format table --width "$(cols)" | sed 's/^/ /'
   echo
   local missing sel email name i lrc
   missing="$(ccp_core accounts discover --missing 2>/dev/null)"
-  if [ -z "$missing" ]; then good "Tous les comptes trouvés sont déjà dans le portable."; probe_all; pause_key; return; fi
-  note "Ces comptes existent sur la machine mais pas dans le portable. On ne copie jamais leurs" \
+  if [ -z "$missing" ]; then good "Tous les comptes trouvés sont déjà dans Baluchon."; probe_all; pause_key; return; fi
+  note "Ces comptes existent sur la machine mais pas dans Baluchon. On ne copie jamais leurs" \
        "identifiants (une copie se fait révoquer dès que l'original se renouvelle) : on se reconnecte proprement."
   sel="$(printf '%s\n' "$missing" | gum choose --no-limit --header "Lesquels ajouter ? (espace pour cocher, Entrée pour valider)" --cursor.foreground "$ORANGE")" || return
   [ -n "$sel" ] || return
@@ -314,9 +367,9 @@ set_default() {
 
 remove_account() {
   clear 2>/dev/null || true
-  local sel; sel="$(choose_account "Supprimer quel compte du portable ?")" || return
+  local sel; sel="$(choose_account "Supprimer quel compte de Baluchon ?")" || return
   [ -n "$sel" ] || return
-  gum confirm "Supprimer « $sel » (session, historique de ce compte sur le portable) ?" --affirmative "Oui" --negative "Non" --selected.background "$ORANGE" || return
+  gum confirm "Supprimer « $sel » (session, historique de ce compte dans Baluchon) ?" --affirmative "Oui" --negative "Non" --selected.background "$ORANGE" || return
   [ -n "${CORE:-}" ] && ccp_core accounts purge "$sel" >/dev/null 2>&1
   rm -rf "${ROOT:?}/config/$sel"
   [ "$(cc_active_profile)" = "$sel" ] && rm -f "$ROOT/ACTIVE"
@@ -337,7 +390,7 @@ menu_accounts() {
     render
     local c; c="$(gum choose --header "Comptes" --cursor "❯ " --cursor.foreground "$ORANGE" \
       "➕  Ajouter / reconnecter un compte" \
-      "🔎  Réindexer les comptes de cet ordinateur" \
+      "🔎  Retrouver mes comptes" \
       "⭐  Changer le compte par défaut" \
       "🩺  Diagnostic" \
       "➖  Supprimer un compte" \
@@ -430,7 +483,7 @@ tool_remote_setup_mac() {
   # La note de ce qui sera créé doit pouvoir s'écrire AVANT de toucher ~/.ssh : sinon « Partir » laisserait la clé
   # sans le savoir (revue du 01/12).
   if ! cc_poste_note_prete; then
-    bad "Le portable ne peut pas noter ce que cette configuration créerait ($ROOT/config) : rien n'est fait."
+    bad "Baluchon ne peut pas noter ce que cette configuration créerait ($ROOT/config) : rien n'est fait."
     pause_key; return 0
   fi
   local avant; avant="$(cc_poste_etat)"
@@ -468,11 +521,11 @@ menu_update() {
   title "MISE À JOUR"
   local c; c="$(gum choose --header "Que mettre à jour ?" --cursor "❯ " --cursor.foreground "$ORANGE" \
     "⬆  Claude Code (version stable)" "⬆  Claude Code (toute dernière version)" \
-    "⬆  Le portable lui-même (wizard + noyau)" "↩  Revenir à la version précédente de Claude" "←  Retour")" || return
+    "⬆  Le lanceur lui-même" "↩  Revenir à la version précédente de Claude" "←  Retour")" || return
   case "$c" in
     *stable*)   cc_update stable ;;
     *dernière*) cc_update latest ;;
-    *portable*) if cc_update_portable; then good "✓ Portable à jour — redémarrage du wizard…"; sleep 1; exec "$ROOT/Claude.command"; fi ;;
+    *lanceur*) if cc_update_portable; then good "✓ Baluchon à jour — redémarrage du menu…"; sleep 1; exec "$ROOT/Claude.command"; fi ;;
     "↩"*)       cc_rollback ;;
     *) return ;;
   esac
@@ -482,7 +535,7 @@ menu_update() {
 
 do_wipe() {
   clear 2>/dev/null || true
-  if gum confirm "Tout déconnecter et effacer les sessions de ce portable ?" --affirmative "Oui, tout déconnecter" --negative "Non" --selected.background "$ORANGE"; then
+  if gum confirm "Tout déconnecter et effacer les sessions de Baluchon ?" --affirmative "Oui, tout déconnecter" --negative "Non" --selected.background "$ORANGE"; then
     local wrc=0; cc_wipe || wrc=$?
     case "$wrc" in
       0) good "✓ Effacé (Trousseau compris). Révoque les jetons sur claude.ai si la clé a été perdue." ;;
@@ -527,7 +580,7 @@ quit_wizard() {
     case "$prc" in
       0) note "Connexions Claude effacées de cet ordinateur (il faudra te reconnecter la prochaine fois)." ;;
       2) bad "Effacement fait, mais une session Claude restait ouverte : ferme-la et relance baluchon → Quitter pour garantir l'effacement." ;;
-      3) bad "Les fichiers de connexion sont effacés, mais le Trousseau a refusé de supprimer des sessions (verrouillé ?) : déverrouille-le, ouvre « Trousseau d'accès » et supprime les items « Claude Code-credentials-… » de ce portable avant de partir." ;;
+      3) bad "Les fichiers de connexion sont effacés, mais le Trousseau a refusé de supprimer des sessions (verrouillé ?) : déverrouille-le, ouvre « Trousseau d'accès » et supprime les items « Claude Code-credentials-… » de Baluchon avant de partir." ;;
       *) bad "Effacement INCOMPLET des connexions : supprime à la main le dossier $ROOT/config avant de partir." ;;
     esac
   fi
@@ -601,6 +654,123 @@ do_partir() {
   exit "$code"
 }
 
+compte_local_permis() {
+  case "$(host_trust)" in
+    trusted) return 0 ;;
+    guest) echo "Sur un poste invité, le compte de cet ordinateur appartient à son propriétaire. Utilise baluchon lancer." >&2 ;;
+    *) echo "Ouvre d'abord le menu Baluchon pour confirmer que cet ordinateur est à toi." >&2 ;;
+  esac
+  return 2
+}
+
+usage() { echo "Arguments invalides. Tape baluchon aide." >&2; return 2; }
+inconnue() {
+  local proche
+  # Distance d'édition bornée pour ne pas suggérer une commande sans rapport.
+  proche="$(MOT="$1" awk 'BEGIN {
+    s=tolower(ENVIRON["MOT"]); n=length(s); if(n>12) exit
+    count=split("lancer ici comptes mode maj diagnostic aide version", mots, " ")
+    best=3
+    for(k=1;k<=count;k++){
+      t=mots[k]; m=length(t)
+      for(j=0;j<=m;j++) d[0,j]=j
+      for(i=1;i<=n;i++){
+        d[i,0]=i
+        for(j=1;j<=m;j++){
+          v=d[i-1,j-1]+(substr(s,i,1)!=substr(t,j,1))
+          if(d[i-1,j]+1<v) v=d[i-1,j]+1
+          if(d[i,j-1]+1<v) v=d[i,j-1]+1
+          d[i,j]=v
+        }
+      }
+      if(d[n,m]<best && (m>=5 || d[n,m]<2)){ best=d[n,m]; suggestion=t }
+    }
+    print suggestion
+  }')"
+  printf 'Commande inconnue. %sTape baluchon aide.\n' "${proche:+Tu voulais dire « $proche » ? }" >&2
+  return 2
+}
+
+commande() {
+  local cmd="$1" p="" format=table
+  shift
+  case "$cmd" in
+    aide|--help|-h)
+      cat <<'AIDE'
+Baluchon — sans argument, ouvre le menu.
+  baluchon lancer [compte] [-- arguments de Claude]
+  baluchon ici [-- arguments de Claude]    Compte de cet ordinateur
+  baluchon comptes [--json]               Statut, forfait et quotas
+  baluchon mode [demander|auto|libre]      Lire ou changer les autorisations
+  baluchon maj                            Mettre à jour Baluchon et Claude stable
+  baluchon diagnostic                     Vérifier les comptes
+  baluchon aide (-h, --help) | version (-V, --version)
+AIDE
+      ;;
+    version|--version|-V) echo "Baluchon $BALUCHON_VERSION" ;;
+    mode)
+      [ "$#" -le 1 ] || { usage; return; }
+      if [ "$#" -eq 1 ]; then
+        case "$1" in demander|auto|libre) mode_ecrire "$1" || return 1 ;; *) usage; return ;; esac
+      fi
+      mode_lire ;;
+    maj) [ "$#" = 0 ] || { usage; return; }
+      cc_update_portable && cc_update stable ;;
+    diagnostic|comptes)
+      if [ "$cmd" = comptes ] && [ "${1:-}" = --json ]; then format=json; shift; fi
+      [ "$#" = 0 ] || { usage; return; }
+      cc_ensure_core >/dev/null || { cc_warn "Noyau Baluchon indisponible."; return 1; }
+      if [ "$cmd" = diagnostic ]; then
+        cc_ensure_binary
+        cc_bin_verifie && ccp_core doctor --claude "$BIN"
+      else
+        ccp_core accounts status --format "$format"
+      fi ;;
+    ici|lancer)
+      if [ "$cmd" = lancer ] && [ "$#" -gt 0 ] && [ "$1" != -- ]; then
+        p="$1"; shift
+        compte_connu "$p" || return 2
+      fi
+      if [ "$#" -gt 0 ]; then
+        [ "$1" = -- ] || { usage; return; }
+        shift
+      fi
+      if [ "$cmd" = ici ]; then
+        compte_local_permis || return 2
+        unset CLAUDE_CONFIG_DIR CLAUDE_CODE_OAUTH_TOKEN
+        export DISABLE_AUTOUPDATER=1
+      else
+        [ -n "$(accounts)" ] || { compte_connu ""; return 2; }
+        cc_ensure_core >/dev/null 2>&1 || true
+        if [ -z "$p" ]; then
+          p="${CC_PROFILE:-}"
+          [ -n "$p" ] || p="$(ccp_core accounts best 2>/dev/null | tr -d '\r\n')"
+          [ -n "$p" ] || p="$(cc_active_profile)"
+          compte_connu "$p" || return 2
+        fi
+      fi
+      cc_ensure_binary
+      launch "$cmd" "$p" "$@" ;;
+    *) inconnue "$cmd" ;;
+  esac
+}
+# Sous pipefail, grep -q fermerait le tube avant le dernier compte (SIGPIPE).
+compte_connu() {
+  valid_name "$1" && accounts | grep -xF -- "$1" >/dev/null && return 0
+  { echo "Compte inconnu. Comptes disponibles dans Baluchon :"; accounts; } >&2
+  return 2
+}
+
+if [ "$#" -gt 0 ]; then commande "$@"; exit $?; fi
+if [ ! -t 0 ] && [ -z "${CC_TTY:-}" ] && [ "${BALUCHON_DEPUIS_LIEN:-}" != 1 ]; then
+  echo "Le menu a besoin d'un terminal. Tape baluchon aide." >&2
+  exit 3
+fi
+trap '' INT
+cc_release_retag >/dev/null 2>&1 || true
+cc_ensure_gum >/dev/null 2>&1 || true
+GUMBIN="${CC_GUM:-$ROOT/tools/gum/$PLAT/gum$EXE}"
+
 # ---------- préparation ----------
 if [ ! -f "$GUMBIN" ]; then
   # Sans interface, le menu n'existe pas. WHY (3.1.7) : ce cas lançait Claude AUSSITÔT, sur une ligne qui ne disait ni
@@ -620,16 +790,17 @@ if [ ! -f "$GUMBIN" ]; then
   case "$reponse" in q|Q|quitter) exit 0 ;; esac
   cc_log "menu sans interface gum : Claude lancé directement à la demande ($(cc_gum_raison))"
   cc_ensure_binary; cc_ensure_core >/dev/null 2>&1 || true
-  p="$(cc_active_profile)"; cc_write_settings "$ROOT/config/$p"
-  if [ -n "${CORE:-}" ]; then exec "$CORE" --root "$ROOT" run "$p" --claude "$BIN" -- --dangerously-skip-permissions "$@"; fi
-  export CLAUDE_CONFIG_DIR; CLAUDE_CONFIG_DIR="$(cc_winpath "$ROOT/config/$p")"
-  [ -f "$ROOT/config/$p/oauth.token" ] && [ ! -f "$ROOT/config/$p/.credentials.json" ] && { CLAUDE_CODE_OAUTH_TOKEN="$(tr -d ' \r\n' < "$ROOT/config/$p/oauth.token")"; export CLAUDE_CODE_OAUTH_TOKEN; }
-  exec "$BIN" --dangerously-skip-permissions "$@"
+  if mode_absent && [ "$(mode_lire)" = demander ]; then mode_ecrire demander || exit 1; fi
+  launch profil "$(cc_active_profile)"
+  exit $?
 fi
 clear 2>/dev/null || true
 cc_ensure_binary
 cc_ensure_core 2>/dev/null || cc_log "mode dégradé : baluchon-core indisponible"
 ask_host_trust
+if [ -t 0 ] && mode_absent && [ "$(mode_lire)" = demander ]; then
+  mode_choisir || exit 1
+fi
 # Ordinateur de confiance : « baluchon » doit marcher dans un nouveau Terminal (voir cc_path_pose). Jamais chez un
 # invité. Un échec d'écriture ne bloque rien : « Quitter » donne alors le chemin complet.
 if [ "$(host_trust)" = trusted ]; then cc_path_pose || cc_log "PATH : réglage de la commande baluchon non écrit" 2>/dev/null || true; fi
@@ -671,38 +842,45 @@ while true; do
   fi
   [ "$leave_top" = 1 ] && items+=("$LEAVE_LABEL")
   # Les entrées d'une couche, en tête (avant les comptes du portable, qui restent le repli).
+  local_item=""
+  if [ "$(host_trust)" = trusted ] && [ -n "${CORE:-}" ]; then
+    adresse="$(ccp_core accounts discover --machine 2>/dev/null | tr -d '\r\n')"
+    [ -z "$adresse" ] || local_item="Ouvrir Claude avec le compte de cet ordinateur ($adresse)"
+  fi
   ext_refresh
   while IFS= read -r l; do [ -n "$l" ] && items+=("$l"); done <<< "$(ext_labels)"
   if [ -z "$(accounts)" ]; then
-    # Portable vide : la seule chose utile est d'y mettre des comptes.
-    [ "$MACHINE_MISSING" -gt 0 ] && items+=("🔎  Réindexer mes comptes ($MACHINE_MISSING trouvés sur cet ordinateur)")
+    [ -z "$local_item" ] || items+=("$local_item")
+    [ "$MACHINE_MISSING" -gt 0 ] && items+=("🔎  Retrouver mes comptes ($(nombre_comptes) sur cet ordinateur)")
     items+=("➕  Ajouter un compte" "🧰  Outils…" "⬆  Mettre à jour…")
-    [ "$leave_bottom" = 1 ] && items+=("$LEAVE_LABEL")
-    items+=("✕  Quitter")
   else
-    best=""; [ -n "${CORE:-}" ] && best="$("$CORE" --root "$ROOT" accounts best 2>/dev/null | tr -d '\r\n')"
+    best=""; [ -n "${CORE:-}" ] && best="$(ccp_core accounts best 2>/dev/null | tr -d '\r\n')"
     active="$(cc_active_profile)"
     [ -n "$best" ] && items+=("▶  Lancer le compte recommandé ($best)")
+    [ -z "$local_item" ] || items+=("$local_item")
     # Seulement si ce compte EXISTE : sans fichier ACTIVE, cc_active_profile rend « 1 », et lancer
     # un compte absent en créait un vide (passe complète du menu, 01/12). Le nom doit être une entrée de
     # l'inventaire validé (accounts : ni vide, ni lien, ni nom réservé) : un ACTIVE vide désignait config/
     # lui-même, un ACTIVE vers un lien aurait fait écrire les réglages hors du portable (revue du 01/12).
-    if [ -n "$active" ] && accounts | grep -qxF -- "$active" \
+    if [ -n "$active" ] && accounts | grep -xF -- "$active" >/dev/null \
        && { [ -z "$best" ] || [ "$best" != "$active" ]; }; then
       items+=("▶  Lancer le compte par défaut ($active)")
     fi
     items+=("↪  Lancer un autre compte" "👤  Comptes…" "🧰  Outils…" "🔄  Actualiser les statuts" "⬆  Mettre à jour…" "🗑  Tout déconnecter")
-    [ "$leave_bottom" = 1 ] && items+=("$LEAVE_LABEL")
-    items+=("✕  Quitter")
   fi
+  items+=("Autorisations : $(mode_lire)")
+  [ "$leave_bottom" = 1 ] && items+=("$LEAVE_LABEL")
+  items+=("✕  Quitter")
   choice="$(gum choose --header "" --cursor "❯ " --cursor.foreground "$ORANGE" "${items[@]}")"; rc=$?
   if [ "$rc" -ne 0 ]; then if [ "$rc" -eq 130 ]; then continue; else break; fi; fi
   ext_id="$(ext_id_of "$choice")"
   if [ -n "$ext_id" ]; then ext_launch "$ext_id"; probe_background; continue; fi
   case "$choice" in
-    *recommandé*)  launch "$best" ;;
-    *"par défaut"*) launch "$active" ;;
-    "↪"*)  sel="$(choose_account "Quel compte lancer ?")" && [ -n "$sel" ] && launch "$sel" ;;
+    "Ouvrir Claude avec le compte de cet ordinateur "*) menu_launch "$adresse" ici ;;
+    "Autorisations : "*) mode_choisir ;;
+    *recommandé*)  menu_launch "$best" ;;
+    *"par défaut"*) menu_launch "$active" ;;
+    "↪"*)  sel="$(choose_account "Quel compte lancer ?")" && [ -n "$sel" ] && menu_launch "$sel" ;;
     "🔎"*) reindex ;;
     "➕"*) add_account ;;
     "👤"*) menu_accounts ;;

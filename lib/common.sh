@@ -15,7 +15,7 @@
 # ============================================================
 
 CC_RELEASES="https://downloads.claude.ai/claude-code-releases"
-CCP_REPO="atelier-sam/baluchon"
+CCP_REPO="atelier-sam/baluchon-cli"
 CCP_DL="${CCP_DL:-https://github.com/$CCP_REPO/releases/latest/download}"  # surcharge = recette locale ; signature toujours exigée
 CCP_CONTRACT=1   # version du contrat CLI attendue de baluchon-core (`baluchon-core --contract`)
 # Capacité annoncée aux crochets de couche : ce lanceur sait lire une couche rangée par GÉNÉRATIONS
@@ -208,7 +208,7 @@ cc_fetch_signed_sums() {
   sk="$(command -v ssh-keygen 2>/dev/null)"
   [ -n "$sk" ] || { cc_warn "ssh-keygen introuvable : impossible d'authentifier la release (refus)."; return 1; }
   { curl -fsSL "$CCP_DL/SHA256SUMS" -o "$w/SHA256SUMS" && curl -fsSL "$CCP_DL/SHA256SUMS.sig" -o "$w/SHA256SUMS.sig"; } \
-    || { cc_warn "Release du portable injoignable."; return 1; }
+    || { cc_warn "Version de Baluchon injoignable."; return 1; }
   printf '%s\n' "$CCP_SIGNER" > "$w/allowed_signers"
   "$sk" -Y verify -f "$w/allowed_signers" -I "$CCP_SIGNER_ID" -n file -s "$w/SHA256SUMS.sig" < "$w/SHA256SUMS" >/dev/null 2>&1 \
     || { cc_warn "Signature de la release INVALIDE : rien n'est installé."; return 1; }
@@ -384,13 +384,13 @@ cc_ensure_binary() {
       fi
     fi
     # Le fichier est comparé (et seulement alors sondé) par cc_runnable : une seule lecture de ce gros fichier.
-    ver="$(tr -d ' \r\n' < "$ROOT/VERSION" 2>/dev/null || echo unknown)"
+    ver="$(tr -d ' \r\n' 2>/dev/null < "$ROOT/VERSION" || echo unknown)"
     if [ -n "$want" ] && BIN="$(cc_runnable "$raw" "$ver/$PLAT" "$want" 2>/dev/null)"; then return 0; fi
     cc_warn "Le binaire Claude ne correspond à aucune empreinte vérifiée : il est retéléchargé et revérifié."
     cc_download_binary "$PLAT" "$BINNAME"
     want="$(cc_ref_get "$rel")"
   fi
-  ver="$(tr -d ' \r\n' < "$ROOT/VERSION" 2>/dev/null || echo unknown)"
+  ver="$(tr -d ' \r\n' 2>/dev/null < "$ROOT/VERSION" || echo unknown)"
   BIN="$(cc_runnable "$raw" "$ver/$PLAT" "$want")" || cc_die "Impossible d'exécuter le binaire claude"
 }
 
@@ -401,14 +401,13 @@ cc_active_profile() {
   else printf '1'; fi
 }
 
-# settings.json du profil (bypass permissions) + onboarding marqué fait.
+# Le mode se choisit à chaque lancement, indépendamment du profil.
 cc_write_settings() {
   local cfg="$1"
   mkdir -p "$cfg"
   if [ ! -f "$cfg/settings.json" ]; then
     cat > "$cfg/settings.json" <<'JSON'
 {
-  "defaultMode": "bypassPermissions",
   "skipDangerousModePermissionPrompt": true,
   "env": {
     "DISABLE_AUTOUPDATER": "1"

@@ -3,9 +3,9 @@
 *A portable launcher for Claude Code.* [Version française](./README.md)
 
 Baluchon puts the official Claude Code (Anthropic's native binary) inside a **terminal
-wizard**: several accounts, the **real status, plan and 5 h / 7 d quota of every account on
+menu**: several accounts, the **real status, plan and 5 h / 7 d quota of every account on
 the home screen**, one-key launch of the account with the most headroom, and
-`bypass permissions` mode. On Windows it adds tick-box software installation (Office by
+configurable permissions. On Windows it adds tick-box software installation (Office by
 edition, LibreOffice, Chrome, Firefox, WinRAR…) and access, from another PC, to the tmux
 sessions of a Mac you have set up. Windows · macOS · Linux.
 
@@ -17,15 +17,15 @@ launches.
 
 **macOS / Linux**
 ```sh
-curl -fsSL https://raw.githubusercontent.com/atelier-sam/baluchon/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/atelier-sam/baluchon-cli/main/install.sh | bash
 ```
 
 **Windows** (PowerShell)
 ```powershell
-irm https://raw.githubusercontent.com/atelier-sam/baluchon/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/atelier-sam/baluchon-cli/main/install.ps1 | iex
 ```
 
-Then: `baluchon` (wizard) — `baluchon1` (second account). `ccp` and `ccp1` remain as aliases.
+Then: `baluchon` (menu) — `baluchon1` (second account). `ccp` and `ccp1` remain as aliases.
 
 The same link does everything. Replayed on an installation that is already up to date (same
 signed release, every file intact), the installer downloads nothing: it says so, puts the
@@ -33,7 +33,7 @@ commands back if they are missing, and stops. With `BALUCHON_OUVRIR_MENU=1` it t
 the menu (on the terminal, never on its own stream):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/atelier-sam/baluchon/main/install.sh | BALUCHON_OUVRIR_MENU=1 bash
+curl -fsSL https://raw.githubusercontent.com/atelier-sam/baluchon-cli/main/install.sh | BALUCHON_OUVRIR_MENU=1 bash
 ```
 
 With no terminal it does not fail: it prints the command to type.
@@ -45,6 +45,36 @@ Git and `cloudflared` against pinned digests. A single failed check **stops** th
 installation.
 
 Everything is installed under `~/.baluchon` (sessions included).
+
+## Commands
+
+Run `baluchon` to open the menu. The same commands work with `ccp`, `baluchon1`
+and `ccp1`. The last two prefer account `2`.
+
+| Command | Action |
+|---|---|
+| `baluchon lancer [account]` | Use the named account, otherwise the recommended one, then the default. |
+| `baluchon ici` | Use this computer’s Claude session. Confirm ownership in the menu first. Guest computers are excluded. |
+| `baluchon comptes [--json]` | Show status, plan and quotas. |
+| `baluchon mode` | Show the current permissions. |
+| `baluchon maj` | Update Baluchon, then Claude stable. |
+| `baluchon diagnostic` | Check accounts against Claude. |
+| `baluchon aide` or `baluchon version` | Show offline help or version. Aliases include `-h`, `--help`, `-V` and `--version`. |
+
+Use `--` after `lancer` or `ici` to pass arguments to Claude, for example
+`baluchon lancer work -- -p "Summarize this folder"`. The launcher returns Claude’s exit code.
+
+## Permissions
+
+Choose **Autorisations** in the menu or run one of these commands.
+
+- `baluchon mode demander` lets Claude ask before acting.
+- `baluchon mode auto` lets Claude assess actions automatically.
+- `baluchon mode libre` skips permission prompts. Use it only in an isolated environment.
+
+The first menu preselects **Demander avant d’agir**. Without a saved choice, direct
+commands use `demander`. Existing accounts or an installed layer keep the previous
+`libre` default. A layer’s own entries retain their permissions.
 
 ## Uninstall
 
@@ -60,22 +90,22 @@ Baluchon's Git tools (which run the menu) leave when the menu closes, and that i
 Or without the menu:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/atelier-sam/baluchon/main/uninstall.sh | bash
+curl -fsSL https://raw.githubusercontent.com/atelier-sam/baluchon-cli/main/uninstall.sh | bash
 ```
 
 Removes the folder, the `baluchon`, `baluchon1`, `ccp` and `ccp1` commands (only if they
 launch this folder), the macOS Keychain item of each of the portable's profiles, and the
 Cloudflare Access tokens left by the link to a Mac. The unsuffixed "Claude Code-credentials"
 item, the one your regular Claude Code uses, is never touched. To erase only your accounts:
-in the wizard, "Tout déconnecter" (disconnect everything).
+in the menu, "Tout déconnecter" (disconnect everything).
 
-## What the wizard does
+## What the menu does
 
 - **Home**: one table per account — email, plan (Max x20 / x5 / Pro), 5 h and 7 d quota,
   resume time, state (`valide`, `En veille`, `à reconnecter`, `limité`…).
 - **Add an account**: one browser sign-in, done by `claude` itself. Baluchon never asks you
   for a token, never receives one and never stores one.
-- **Re-index my accounts**: finds the Claude logins already on the computer and reconnects
+- **Find my accounts**: finds the Claude logins already on the computer and reconnects
   them cleanly inside the portable (one browser sign-in per account; credentials are never
   copied, a copy gets revoked). The signed-in email is checked.
 - **Launch the recommended account** (remaining headroom × plan) or another one; an

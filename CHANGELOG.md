@@ -1,5 +1,12 @@
 # Nouveautés
 
+## 3.2.0
+
+- Lance un compte et consulte ses quotas depuis le terminal. Tape `baluchon aide` pour voir les commandes.
+- Sur ton ordinateur, `baluchon ici` ouvre Claude avec ta session habituelle.
+- Choisis quand Claude doit te demander la permission. Les installations existantes gardent leur fonctionnement.
+- Les liens d’installation et de mise à jour pointent vers le dépôt renommé.
+
 ## 3.1.10
 
 - Sous Windows, l’installation n’ouvre plus de fenêtre en anglais.

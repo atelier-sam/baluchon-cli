@@ -4,7 +4,7 @@
 
 | Pièce | Rôle |
 |---|---|
-| `Claude.command` | Interface seule (bash + `gum`). Mac/Linux, et Windows via le bash de Git portable. |
+| `Claude.command` | Commandes Bash et menu `gum`. Mac/Linux, et Windows via le bash de Git portable. |
 | `lib/common.sh` | Plateforme, téléchargements vérifiés (fail-closed), mises à jour, choix du noyau, purge de repli. « Tout effacer » (`cc_wipe`) rend 0, 2 (session encore ouverte), 10 (jetons Cloudflare Access restés utilisables, y compris ceux des hôtes notés dans `.baluchon-acces` : `config/remote.conf` et `.baluchon-acces` sont alors gardés pour qu'une nouvelle tentative sache quel hôte oublier) ou 1, avec `CC_WIPE_NOTE` qui nomme ce qui reste ; le menu ne dit « ✓ Effacé » que sur 0. Épreuves : `scripts/effacement.test.sh <dossier-vide-absolu>`. |
 | `core/` → `baluchon-core` | Noyau Rust : comptes, statut, forfait, quotas, lancement verrouillé, outils Windows, accès distant. Contrat CLI versionné (`baluchon-core --contract`). |
 | `winget/` → `baluchon-winget` | Moteur winget extrait du noyau : catalogue de logiciels embarqué (`catalog.toml`, dont la suite ArtCraft) avec ses packs (`[[pack]]` : listes nommées de logiciels, jamais recopiées) et leur fusion par clé (`merge_catalogue`, l'unique logique ; `merge` et `parse_file` en sont des enveloppes qui rendent les applis seules), arguments figés de `winget install`, table des codes de sortie, verdict par paquet, trait `Winget` derrière lequel l'appelant branche son exécuteur. Deux dépendances (`serde`, `toml`), aucun processus lancé, aucun fichier ouvert : un programme qui doit installer des logiciels sans tirer TLS ni clap la lie directement. Le noyau la ré-exporte sous les chemins d'avant (`win/winget.rs`, `win/catalog.rs`) ; son `Cargo.lock` est le sien, `cargo deny` du noyau couvre son arbre. |
@@ -20,6 +20,32 @@ lancement direct, purge de repli).
 
 Le dossier d'installation par défaut est `~/.baluchon` (variable `BALUCHON_DIR`), les commandes
 sont `baluchon` et `baluchon1` (2e compte) ; `ccp` et `ccp1` restent des alias.
+
+## Commandes et autorisations
+
+`Claude.command` traite les arguments avant de préparer le menu. `aide` et `version`
+restent hors ligne. La release vérifie que `BALUCHON_VERSION` correspond à Cargo.
+Les raccourcis transmettent chaque argument. Sous Windows, `claude.cmd` réserve le
+bloc de désinstallation au menu sans argument.
+
+- `lancer` valide le nom avant toute création. Sans nom, la priorité est
+  `CC_PROFILE`, puis `accounts best` (cache local), puis `ACTIVE` ou `1`.
+- `comptes` appelle `accounts status` en table ou JSON, `diagnostic` appelle `doctor`.
+  `maj` exécute la mise à jour signée du lanceur puis celle de Claude stable.
+- `ici` exige le marqueur `trusted`. Le menu obtient l’adresse par
+  `accounts discover --machine` (ajout compatible avec le contrat 1). Un ancien
+  noyau qui ignore cette option ne fournit aucune entrée locale. Claude utilise
+  son environnement habituel sans `CLAUDE_CONFIG_DIR` ni `CLAUDE_CODE_OAUTH_TOKEN`.
+  Baluchon ne prépare aucun profil et ne sonde aucun quota local.
+- `launch` vérifie le binaire, impose `DISABLE_AUTOUPDATER=1` et passe les arguments
+  après `--` sans les réinterpréter. Les profils passent par `run` quand le noyau
+  est disponible. La connexion utilise `auth login` sans drapeau de session.
+- `mode` écrit un mot par remplacement atomique de `config/.mode`.
+  `demander`, `auto` et `libre` donnent respectivement `--permission-mode manual`,
+  `--permission-mode auto` et `--dangerously-skip-permissions`. Fichier invalide ou
+  illisible → `demander`. Fichier absent → `libre` avec compte ou couche, sinon
+  `demander` et choix au premier menu interactif. Les réglages existants restent
+  intacts. Les entrées de couche passent toujours par `ext_launch`.
 
 ## Comptes et identifiants
 
@@ -496,7 +522,7 @@ aussi les jetons Cloudflare Access de cet hôte.
 
 - Claude Code : `downloads.claude.ai/claude-code-releases/<version>/<plateforme>/claude[.exe]`,
   SHA256 du `manifest.json` (`platforms.<plat>.checksum`).
-- `baluchon-core`, wizard, lanceurs : release GitHub `atelier-sam/baluchon`,
+- `baluchon-core`, wizard, lanceurs : release GitHub `atelier-sam/baluchon-cli`,
   `SHA256SUMS` signé `baluchon-release` (clé publique dans `install.sh`, `install.ps1`,
   `lib/common.sh` ; `release.sh` vérifie qu'elles concordent).
 - `gum` 0.17.0, `cloudflared` 2026.10.7, Win32-OpenSSH 10.4.0.0p1 : empreintes
@@ -546,7 +572,7 @@ fournit les deux autres lecteurs du ZIP. `cmd.exe`, `winget` et les services Win
 également du système.
 
 Puis publier `dist/release/*` comme assets d'une release : les installeurs lisent
-`github.com/atelier-sam/baluchon/releases/latest/download/`. `install.sh`, `install.ps1` et
+`github.com/atelier-sam/baluchon-cli/releases/latest/download/`. `install.sh`, `install.ps1` et
 `uninstall.sh` font partie des assets (donc des sommes signées ; `uninstall.sh` est toléré absent
 d'une ancienne release, l'installeur le dit et le menu ne propose alors pas « Partir ») : un script qui doit lancer l'installeur
 sans le télécharger depuis une branche le prend dans `releases/download/<tag>/`, vérifie

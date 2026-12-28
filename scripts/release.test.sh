@@ -75,6 +75,7 @@ arbre() {
   T="$BASE/$1"
   mkdir -p "$T/scripts" "$T/core" "$T/lib" "$T/dist"
   cp "$RELEASE" "$T/scripts/release.sh"
+  printf 'BALUCHON_VERSION=7.8.9\n' > "$T/Claude.command"
   printf '[package]\nname = "x"\nversion = "7.8.9"\n' > "$T/core/Cargo.toml"
   printf "CCP_SIGNER='essai-release %s'\n" "$PUB" > "$T/lib/common.sh"
   printf "CCP_SIGNER='essai-release %s'\n" "$PUB" > "$T/install.sh"
@@ -197,7 +198,7 @@ expect "édition privée (sa clé, son identité) : la garde du public ne s'appl
 defaut_arbre() { # defaut_arbre <nom> : tous les fichiers de la liste publique, factices
   pub_arbre "$1"
   local plat exe
-  printf 'x\n' > "$T/Claude.command"; printf 'x\n' > "$T/claude.cmd"; printf 'x\n' > "$T/claude-classic.cmd"
+  printf 'x\n' > "$T/claude.cmd"; printf 'x\n' > "$T/claude-classic.cmd"
   printf 'x\n' > "$T/uninstall.sh"
   for plat in darwin-arm64 darwin-x64 linux-x64 linux-arm64 win32-x64; do
     exe=""; [ "$plat" = win32-x64 ] && exe=.exe

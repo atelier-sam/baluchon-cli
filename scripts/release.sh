@@ -63,6 +63,7 @@ fi
 # release qui ne portera pas le bon numéro.
 version="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$ROOT/core/Cargo.toml" | head -1)"
 [ -n "$version" ] || die "version introuvable dans core/Cargo.toml"
+grep -Fxq "BALUCHON_VERSION=$version" "$ROOT/Claude.command" || die "Version hors ligne de Claude.command différente de $version"
 tag="${CCP_TAG:-$(git -C "$ROOT" describe --exact-match --tags HEAD 2>/dev/null || true)}"
 [ -n "$tag" ] || die "aucun tag sur HEAD : une release se fait sur un commit taggé v$version (ou CCP_TAG=v$version pour une répétition)"
 [ "$tag" = "v$version" ] || die "le tag « $tag » et core/Cargo.toml (version $version) divergent : corrige l'un des deux"

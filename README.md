@@ -2,9 +2,9 @@
 
 *Lanceur portable pour Claude Code.* [English version](./README.en.md)
 
-Baluchon met le Claude Code officiel (le binaire natif d'Anthropic) dans un **wizard de
+Baluchon met le Claude Code officiel (le binaire natif d'Anthropic) dans un **menu de
 terminal** : plusieurs comptes, **statut réel, forfait et quota 5 h / 7 j de chaque compte
-dès l'accueil**, lancement du compte qui a le plus de marge, mode `bypass permissions`.
+dès l'accueil**, lancement du compte qui a le plus de marge, autorisations au choix.
 Pour Windows, il ajoute l'installation de logiciels à cocher (Office par version,
 LibreOffice, Chrome, Firefox, WinRAR…) et un accès à tes sessions tmux d'un Mac, depuis un
 autre PC. Windows · macOS · Linux.
@@ -17,15 +17,15 @@ lanceur lance.
 
 **macOS / Linux**
 ```sh
-curl -fsSL https://raw.githubusercontent.com/atelier-sam/baluchon/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/atelier-sam/baluchon-cli/main/install.sh | bash
 ```
 
 **Windows** (PowerShell)
 ```powershell
-irm https://raw.githubusercontent.com/atelier-sam/baluchon/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/atelier-sam/baluchon-cli/main/install.ps1 | iex
 ```
 
-Puis : `baluchon` (wizard) — `baluchon1` (2e compte). `ccp` et `ccp1` restent des alias.
+Puis : `baluchon` (menu) — `baluchon1` (2e compte). `ccp` et `ccp1` restent des alias.
 
 Le même lien sert à tout. Rejoué sur une installation déjà à jour (même release signée,
 tous les fichiers intacts), l'installeur ne télécharge rien : il le dit, remet les commandes
@@ -33,7 +33,7 @@ si elles manquent et s'arrête. Avec `BALUCHON_OUVRIR_MENU=1`, il ouvre ensuite 
 (sur le terminal, jamais sur son propre flux) :
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/atelier-sam/baluchon/main/install.sh | BALUCHON_OUVRIR_MENU=1 bash
+curl -fsSL https://raw.githubusercontent.com/atelier-sam/baluchon-cli/main/install.sh | BALUCHON_OUVRIR_MENU=1 bash
 ```
 
 Sans terminal, il ne fait pas d'erreur : il dit la commande à taper.
@@ -45,6 +45,36 @@ portable et `cloudflared` contre des empreintes épinglées. Une seule vérifica
 ratée **arrête** l'installation.
 
 Tout s'installe dans `~/.baluchon` (sessions comprises).
+
+## Commandes
+
+Tape `baluchon` pour ouvrir le menu. Les mêmes commandes fonctionnent avec `ccp`,
+`baluchon1` et `ccp1`. Les deux derniers privilégient le compte `2`.
+
+| Commande | Effet |
+|---|---|
+| `baluchon lancer [compte]` | Ouvre ce compte, sinon le recommandé, puis à défaut le compte actif. |
+| `baluchon ici` | Utilise la session Claude de cet ordinateur. Confirme d’abord dans le menu que le poste est à toi. |
+| `baluchon comptes [--json]` | Affiche le statut, le forfait et les quotas. |
+| `baluchon mode` | Affiche les autorisations en vigueur. |
+| `baluchon maj` | Met à jour Baluchon, puis la version stable de Claude. |
+| `baluchon diagnostic` | Vérifie les comptes avec Claude. |
+| `baluchon aide` ou `baluchon version` | Fonctionne hors ligne, comme `-h`, `--help`, `-V` et `--version`. |
+
+Après `lancer` ou `ici`, sépare les arguments de Claude avec `--`, par exemple
+`baluchon lancer travail -- -p "Résume ce dossier"`. La commande rend le code de sortie de Claude.
+
+## Autorisations
+
+Dans le menu, choisis **Autorisations** ou tape l’une de ces commandes.
+
+- `baluchon mode demander` laisse Claude te demander l’autorisation avant d’agir.
+- `baluchon mode auto` laisse Claude évaluer les actions automatiquement.
+- `baluchon mode libre` désactive les demandes d’autorisation. Réserve-le à un environnement isolé.
+
+Le premier menu propose **Demander avant d’agir**. Sans choix enregistré, une commande
+directe utilise `demander`. Si Baluchon contient déjà un compte ou une couche, il conserve
+`libre` par défaut. Les entrées propres à une couche gardent leurs autorisations.
 
 ## Désinstaller
 
@@ -59,29 +89,29 @@ fermeture du menu, et c'est à ce moment que « Rien ne reste » s'affiche.
 Ou sans menu :
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/atelier-sam/baluchon/main/uninstall.sh | bash
+curl -fsSL https://raw.githubusercontent.com/atelier-sam/baluchon-cli/main/uninstall.sh | bash
 ```
 
 Supprime le dossier, les commandes `baluchon`, `baluchon1`, `ccp` et `ccp1` (seulement si
-elles lancent ce dossier), l'item du Trousseau macOS de chaque profil du portable et les
+elles lancent ce dossier), l'item du Trousseau macOS de chaque profil de Baluchon et les
 jetons Cloudflare Access laissés par la liaison avec un Mac. L'item « Claude
 Code-credentials » sans suffixe, celui de ton Claude Code habituel, n'est jamais touché.
-Pour effacer seulement tes comptes : dans le wizard, « Tout déconnecter ».
+Pour effacer seulement tes comptes : dans le menu, « Tout déconnecter ».
 
 Garde-fou : la désinstallation n'efface qu'un dossier qui porte le marqueur
 `.baluchon-install` (posé par l'installeur) et refuse `/`, ton domicile et tout dossier qui le
 contient, après résolution des liens et des `.` / `..`. Une installation d'avant ce marqueur :
 réinstalle, ou crée le marqueur toi-même (le message de refus donne la commande).
 
-## Ce que fait le wizard
+## Ce que fait le menu
 
 - **Accueil** : un tableau par compte — email, forfait (Max x20 / x5 / Pro),
   quota 5 h et 7 jours, reprise, état (`valide`, `En veille`, `à reconnecter`,
   `limité`…).
 - **Ajouter un compte** : une connexion navigateur, faite par `claude` lui-même. Baluchon ne
   te demande jamais un jeton, n'en reçoit aucun et n'en range aucun.
-- **Réindexer mes comptes** : retrouve les logins Claude déjà présents sur l'ordinateur
-  et les reconnecte proprement dans le portable (une connexion navigateur par compte ;
+- **Retrouver mes comptes** : retrouve les logins Claude déjà présents sur l'ordinateur
+  et les reconnecte proprement dans Baluchon (une connexion navigateur par compte ;
   on ne copie jamais d'identifiants, une copie se fait révoquer). L'email connecté est
   vérifié.
 - **Lancer le compte recommandé** (marge restante × forfait) ou un autre ; un compte
@@ -92,7 +122,7 @@ réinstalle, ou crée le marqueur toi-même (le message de refus donne la comman
   ce PC avec les sessions de ton Mac (temporaire). Partout : te connecter à tes sessions
   tmux sur un Mac que tu as configuré (tunnel Cloudflare + code e-mail, puis mot de passe du
   Mac — rien d'installé sur le PC). macOS : configurer ce Mac comme poste distant.
-- **Mise à jour** de Claude (stable / dernière) avec retour arrière, et du portable.
+- **Mise à jour** de Claude (stable / dernière) avec retour arrière, et de Baluchon.
 - **Poste invité** : à la 1re ouverture, « cet ordinateur est-il à toi ? » ; si non,
   toutes les connexions sont effacées en quittant.
 

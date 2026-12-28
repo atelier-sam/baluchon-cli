@@ -1,6 +1,6 @@
 # ============================================================
 #  Baluchon - installeur Windows
-#  Usage :  irm https://raw.githubusercontent.com/atelier-sam/baluchon/main/install.ps1 | iex
+#  Usage :  irm https://raw.githubusercontent.com/atelier-sam/baluchon-cli/main/install.ps1 | iex
 #  Installe Baluchon dans %USERPROFILE%\.baluchon et les commandes courtes "baluchon" / "baluchon1"
 #  (alias historiques : "ccp" / "ccp1").
 #
@@ -28,7 +28,7 @@ $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $ProgressPreference = "SilentlyContinue"   # Invoke-WebRequest est 10x plus lent avec la barre
 
-$CcpDl  = if ($env:CCP_DL) { $env:CCP_DL } else { "https://github.com/atelier-sam/baluchon/releases/latest/download" }
+$CcpDl  = if ($env:CCP_DL) { $env:CCP_DL } else { "https://github.com/atelier-sam/baluchon-cli/releases/latest/download" }
 $Signer = "baluchon-release ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIRcs8TrzgdQa1DTZ/Tdt2qUYCBeNuJ1p/DP27yyDttp"
 # Source unique pour le prechargement Rust et la porte d'inventaire. Changer les deux lignes ensemble.
 $PortableGitUrl = 'https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/PortableGit-2.56.1.2-64-bit.7z.exe'

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ============================================================
 #  Baluchon — installeur macOS / Linux
-#  Usage :  curl -fsSL https://raw.githubusercontent.com/atelier-sam/baluchon/main/install.sh | bash
+#  Usage :  curl -fsSL https://raw.githubusercontent.com/atelier-sam/baluchon-cli/main/install.sh | bash
 #           (puis ouvrir le menu tout de suite :  … | BALUCHON_OUVRIR_MENU=1 bash)
 #  Installe le wizard + le noyau baluchon-core + le binaire Claude + gum dans
 #  ~/.baluchon, et les commandes courtes « baluchon » et « baluchon1 » (alias : « ccp », « ccp1 »).
@@ -31,7 +31,7 @@
 set -euo pipefail
 
 # Surchargeable pour une recette locale : sans danger, la signature (clé ci-dessous) reste exigée.
-CCP_DL="${CCP_DL:-https://github.com/atelier-sam/baluchon/releases/latest/download}"
+CCP_DL="${CCP_DL:-https://github.com/atelier-sam/baluchon-cli/releases/latest/download}"
 CCP_SIGNER='baluchon-release ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIRcs8TrzgdQa1DTZ/Tdt2qUYCBeNuJ1p/DP27yyDttp'
 CCP_SIGNER_ID="${CCP_SIGNER%% *}"
 DIR="${BALUCHON_DIR:-$HOME/.baluchon}"
@@ -281,7 +281,7 @@ installer() {
   echo
   say "Tout est rangé ici (sessions incluses) :  $DIR"
   say "Effacer juste tes comptes : dans baluchon → « Tout déconnecter »."
-  say "Tout désinstaller (Trousseau compris) : dans baluchon → « Partir », ou  curl -fsSL https://raw.githubusercontent.com/atelier-sam/baluchon/main/uninstall.sh | bash"
+  say "Tout désinstaller (Trousseau compris) : dans baluchon → « Partir », ou  curl -fsSL https://raw.githubusercontent.com/atelier-sam/baluchon-cli/main/uninstall.sh | bash"
   exit "$menu_rc"
 }
 

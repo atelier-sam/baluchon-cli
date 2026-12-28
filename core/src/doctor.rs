@@ -109,7 +109,7 @@ pub fn run(env: &Env, deps: &Deps, root: &Root, only: Option<&Profile>) -> Resul
     if deps.ext.edition() == "public" && matches!(layer_state, crate::layer::LayerState::Usable(_))
     {
         t.push_str(
-            "Couche : posée, mais c'est le noyau PUBLIC qui répond ici (repli du wizard, ou noyau lancé à la main).\n",
+            "Couche : posée, mais c'est le noyau PUBLIC qui répond ici (repli du menu, ou noyau lancé à la main).\n",
         );
     }
 
@@ -146,7 +146,7 @@ pub fn run(env: &Env, deps: &Deps, root: &Root, only: Option<&Profile>) -> Resul
         None => root.list_profiles(),
     };
     if profiles.is_empty() {
-        t.push_str("Aucun profil dans ce portable.\n");
+        t.push_str("Aucun profil dans Baluchon.\n");
     }
     for name in profiles {
         let p = root.profile(&name);

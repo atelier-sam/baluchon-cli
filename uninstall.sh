@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ============================================================
 #  Baluchon — désinstallation / nettoyage des traces (thorough)
-#  Usage :  curl -fsSL https://raw.githubusercontent.com/atelier-sam/baluchon/main/uninstall.sh | bash
+#  Usage :  curl -fsSL https://raw.githubusercontent.com/atelier-sam/baluchon-cli/main/uninstall.sh | bash
 #           (sans question : ... | bash -s -- --oui)
 #  Supprime TOUT : binaires, interface, sessions, l'item Trousseau macOS de chaque profil,
 #  les jetons Cloudflare Access laissés par la liaison avec le Mac, et la couche
