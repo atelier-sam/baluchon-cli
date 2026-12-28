@@ -777,7 +777,7 @@ inconnue() {
   local proche=""
   # Les mots que la plupart des outils emploient, trop loin des nôtres pour la distance d'édition.
   case "$1" in
-    status|statut|list|liste|ls|accounts|quota|quotas|usage) proche=comptes ;;
+    status|statu|statut|statuts|list|liste|ls|accounts|quota|quotas|usage) proche=comptes ;;
     start|run|launch|open|ouvrir) proche=lancer ;;
     update|upgrade) proche=maj ;;
     doctor) proche=diagnostic ;;
