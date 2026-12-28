@@ -738,9 +738,17 @@ compte_local_permis() {
 
 usage() { echo "Arguments invalides. Tape baluchon aide." >&2; return 2; }
 inconnue() {
-  local proche
+  local proche=""
+  # Les mots que la plupart des outils emploient, trop loin des nôtres pour la distance d'édition.
+  case "$1" in
+    status|statut|list|liste|ls|accounts|quota|quotas|usage) proche=comptes ;;
+    start|run|launch|open|ouvrir) proche=lancer ;;
+    update|upgrade) proche=maj ;;
+    doctor) proche=diagnostic ;;
+    help) proche=aide ;;
+  esac
   # Distance d'édition bornée pour ne pas suggérer une commande sans rapport.
-  proche="$(MOT="$1" awk 'BEGIN {
+  [ -n "$proche" ] || proche="$(MOT="$1" awk 'BEGIN {
     s=tolower(ENVIRON["MOT"]); n=length(s); if(n>12) exit
     count=split("lancer ici comptes mode maj diagnostic aide version", mots, " ")
     best=3

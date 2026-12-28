@@ -59,5 +59,5 @@ if not "%RC%"=="0" (
 exit /b %RC%
 
 :commande
-REM Une seule ligne : "maj" remplace ce fichier pendant que cmd le lit. exit /b sans nombre rend le code de bash.
-"%BASH%" --login "%ROOTU%Claude.command" %* & exit /b
+REM Une seule ligne : "maj" remplace ce fichier pendant que cmd le lit. Le code est relu par call ; exit /b seul rendrait 0.
+"%BASH%" --login "%ROOTU%Claude.command" %* & call exit /b %%ERRORLEVEL%%
