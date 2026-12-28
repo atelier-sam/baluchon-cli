@@ -16,7 +16,7 @@ use clap::Subcommand;
 use jiff::tz::TimeZone;
 use serde_json::{json, Map, Value};
 use std::fs;
-use std::io::{self, BufReader, IsTerminal, Read};
+use std::io::{self, BufReader, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -170,8 +170,7 @@ fn ours(command: &str) -> Value {
     json!({ "type": "command", "command": command })
 }
 
-// Une ancienne installation peut avoir perdu son fichier de sauvegarde.
-// Cette forme suffit pour écarter une barre de la copie, jamais pour la retirer.
+/// La forme exacte de la commande que Baluchon écrit, quel que soit son emplacement.
 fn generated(c: &str) -> bool {
     let Some((exe, root)) = c
         .strip_suffix(" bar render")
@@ -251,6 +250,32 @@ impl Document {
         Ok(doc)
     }
 
+    /// Copie le fichier sous un nom libre et repart d'un contenu vide.
+    fn set_aside(&mut self) -> Result<()> {
+        let bytes = self.bytes.as_deref().unwrap_or_default();
+        for n in 1..100 {
+            let aside = self.path.with_extension(format!("{n}.json"));
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&aside)
+            {
+                Ok(mut f) => {
+                    f.write_all(bytes)?;
+                    f.sync_all()?;
+                    self.map.clear();
+                    return Ok(());
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Err(CcpError::Internal(format!(
+            "trop d'anciennes sauvegardes de barre à côté de {}",
+            self.path.display()
+        )))
+    }
+
     fn installed(&self, before: &Self) -> bool {
         let Some(current) = self.map.get("statusLine") else {
             return false;
@@ -285,9 +310,9 @@ impl Document {
                 && before.map.get("statusLine")
                     != Some(self.map.get("statusLine").unwrap_or(&Value::Null))
             {
-                return Err(CcpError::Internal(
-                    "Une ancienne sauvegarde de barre existe déjà. Elle est conservée.".into(),
-                ));
+                // La personne a changé sa barre à la main depuis : c'est celle-là qu'il faudra
+                // rendre. L'ancienne sauvegarde est mise de côté, jamais écrasée.
+                before.set_aside()?;
             }
             before.map.insert(
                 "statusLine".into(),

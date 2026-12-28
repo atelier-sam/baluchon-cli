@@ -180,8 +180,9 @@ script demande et rappelle avec `--accord <code>`, le noyau revérifie. `--yes` 
 précédente est rangée dans `.baluchon-barre-avant.json` et remise par `off` ; un `settings.json`
 illisible ou en lien n'est pas touché. `run` recale le chemin du noyau quand la clé change
 d'ordinateur. La sauvegarde enregistre la commande exacte. Une sauvegarde illisible bloque
-le retrait. Activation, retrait et réparation contrôlent le contenu lu sous le même verrou
-exclusif que la copie.
+le retrait. Activation, retrait et réparation contrôlent le contenu lu sous le verrou
+exclusif du compte. Si la barre a été changée à la main entre-temps, `on` garde l'ancienne sauvegarde
+à côté (`.baluchon-barre-avant.1.json`) et range la barre actuelle.
 
 ### La touche Tab
 

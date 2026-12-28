@@ -829,7 +829,6 @@ Baluchon — sans argument, ouvre le menu.
       Celles de ce dossier (ou toutes), les 50 plus récentes sauf --limite.
   baluchon reprendre [ID] [--avec compte] [--oui] [-- arguments de Claude]
       Sans ID : la plus récente du dossier. --oui accepte la copie dans le compte.
-      <de> peut être « ordinateur » chez toi.
   baluchon barre [activer|retirer] [compte]
       Sous la conversation : le compte et ses quotas sur 5 h et 7 jours.
   baluchon completion <zsh|bash|fish|powershell>
