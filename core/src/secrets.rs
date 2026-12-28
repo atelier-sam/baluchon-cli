@@ -70,7 +70,10 @@ fn word_byte(b: u8) -> bool {
 }
 
 fn run_len(b: &[u8], from: usize, ok: impl Fn(u8) -> bool) -> usize {
-    b[from.min(b.len())..].iter().take_while(|&&c| ok(c)).count()
+    b[from.min(b.len())..]
+        .iter()
+        .take_while(|&&c| ok(c))
+        .count()
 }
 
 fn letters_and_digits(b: &[u8]) -> bool {
@@ -144,8 +147,26 @@ fn shaped(s: &str) -> bool {
     false
 }
 
-/// Une valeur écrite en clair derrière un mot qui l'annonce.
-fn announced(s: &str) -> bool {
+/// Une valeur qui n'est ni une variable, ni un emplacement à remplir, ni un mot du protocole.
+fn literal(v: &[u8]) -> bool {
+    !v.is_empty()
+        && !matches!(v[0], b'$' | b'<' | b'{' | b'%' | b'*')
+        && ![
+            &b"bearer"[..],
+            b"basic",
+            b"token",
+            b"true",
+            b"false",
+            b"null",
+            b"none",
+        ]
+        .iter()
+        .any(|w| v.eq_ignore_ascii_case(w))
+}
+
+/// Une valeur écrite en clair derrière un mot qui l'annonce. `strict` (les réglages) : un mot de
+/// passe sans chiffre compte aussi ; dans un fichier de texte, il ferait écarter la prose.
+fn announced(s: &str, strict: bool) -> bool {
     // `to_ascii_lowercase` garde les positions : on lit la valeur dans le texte d'origine.
     let low = s.to_ascii_lowercase();
     let b = s.as_bytes();
@@ -180,16 +201,27 @@ fn announced(s: &str) -> bool {
                     let n = run_len(b, from, |c| c != q && !c.is_ascii_whitespace());
                     let v = &b[from..from + n];
                     b.get(from + n) == Some(&q)
-                        && n >= 6
-                        && !matches!(v[0], b'$' | b'<' | b'{' | b'%' | b'*')
-                        && letters_and_digits(v)
+                        && literal(v)
+                        && if strict {
+                            n >= 4
+                        } else {
+                            n >= 6 && letters_and_digits(v)
+                        }
                 }
                 None => {
                     let n = run_len(b, value, |c| word_byte(c) || b"+/=".contains(&c));
                     let v = &b[value..value + n];
-                    n >= 8
+                    literal(v)
+                        // Un chemin ou l'option suivante ne sont pas une valeur ; `MAX_TOKENS=4096`
+                        // est un compteur.
                         && v[0] != b'/'
-                        && letters_and_digits(v)
+                        && if strict {
+                            let counter = low.as_bytes().get(i + word.len()) == Some(&b's')
+                                && v.iter().all(u8::is_ascii_digit);
+                            n >= 4 && v[0] != b'-' && !counter
+                        } else {
+                            n >= 8 && letters_and_digits(v)
+                        }
                         // `token = lire_v2(…)` ou `cle = conf.v2` désignent une clé sans l'écrire.
                         && !matches!(b.get(value + n), Some(b'(' | b'[' | b'.'))
                 }
@@ -229,9 +261,33 @@ fn announced(s: &str) -> bool {
     false
 }
 
+/// Les façons d'écrire un mot de passe dans une commande sans qu'un mot de `WORDS` l'annonce :
+/// `SMTP_PASS=…`, `sshpass -p …`.
+fn in_command(s: &str) -> bool {
+    let assigned = s.split(char::is_whitespace).any(|part| {
+        let part = part.trim_start_matches(['(', '"', '\'', ';']);
+        part.split_once('=').is_some_and(|(name, value)| {
+            let value = value.trim_matches(['"', '\'', ')', ';']);
+            let name = name.rsplit('(').next().unwrap_or(name);
+            secret_name(name)
+                && value.len() >= 4
+                && !value.starts_with(['/', '~'])
+                && literal(value.as_bytes())
+        })
+    });
+    let sshpass = s.contains("sshpass")
+        && s.match_indices(" -p").any(|(i, f)| {
+            let value = s[i + f.len()..]
+                .trim_start()
+                .trim_start_matches(['"', '\'']);
+            literal(value.as_bytes())
+        });
+    assigned || sshpass
+}
+
 /// Une clé dans un texte.
 pub fn in_text(s: &str) -> bool {
-    shaped(s) || announced(s)
+    shaped(s) || announced(s, false)
 }
 
 /// Une clé dans un fichier, texte ou non.
@@ -252,6 +308,8 @@ pub fn in_bytes(bytes: &[u8]) -> bool {
 /// Une clé dans une valeur de `settings.json` : les formes, plus toute longue suite au hasard.
 pub fn in_setting(s: &str) -> bool {
     in_text(s)
+        || announced(s, true)
+        || in_command(s)
         || s.split(|c: char| !(c.is_ascii_alphanumeric() || "_-+=".contains(c)))
             .any(|w| {
                 let b = w.as_bytes();
@@ -288,6 +346,7 @@ pub fn secret_name(name: &str) -> bool {
         "secret",
         "password",
         "passwd",
+        "pass",
         "pwd",
         "credential",
         "credentials",

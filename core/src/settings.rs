@@ -204,6 +204,7 @@ struct Item {
     sha: [u8; 32],
     /// Empreinte de ce qui sera remplacé.
     old: Option<[u8; 32]>,
+    #[cfg_attr(not(unix), allow(dead_code))]
     mode: Option<u32>,
 }
 
@@ -233,11 +234,11 @@ fn digest(bytes: &[u8]) -> [u8; 32] {
 }
 
 fn show(rel: &Path) -> String {
-    assainir(&rel.to_string_lossy().replace('\\', "/"), 160).into()
+    assainir(&rel.to_string_lossy().replace('\\', "/"), 160)
 }
 
 fn name_of(s: &str) -> String {
-    assainir(s, 80).into()
+    assainir(s, 80)
 }
 
 // ------------------------------------------------------------- réglages JSON
@@ -351,9 +352,8 @@ fn scrub(v: &mut Value, path: &str, strict: bool, removed: &mut Vec<String>) -> 
                 if matches!(k.as_str(), "env" | "headers") {
                     if let Value::Object(entries) = child {
                         entries.retain(|n, val| {
-                            let ok = harmless(val)
-                                && !written_secret(n, val)
-                                && !secrets::in_text(n);
+                            let ok =
+                                harmless(val) && !written_secret(n, val) && !secrets::in_text(n);
                             if !ok {
                                 removed.push(format!("{at}.{}", name_of(n)));
                             }
@@ -412,7 +412,11 @@ fn read_object(path: &Path) -> Option<Map<String, Value>> {
 }
 
 /// Entrée par entrée pour les listes nommées, le reste est remplacé par l'origine.
-fn merge(mut old: Map<String, Value>, new: Map<String, Value>, deep: &[&str]) -> Map<String, Value> {
+fn merge(
+    mut old: Map<String, Value>,
+    new: Map<String, Value>,
+    deep: &[&str],
+) -> Map<String, Value> {
     for (k, v) in new {
         match (old.get_mut(&k), v) {
             (Some(Value::Object(a)), Value::Object(b)) if deep.contains(&k.as_str()) => a.extend(b),
@@ -432,11 +436,7 @@ fn retarget(v: &mut Value, ctx: &Ctx) {
             for name in &ctx.from_names {
                 if let Some(rest) = norm.strip_prefix(name.as_str()) {
                     if rest.is_empty() || rest.starts_with('/') {
-                        let sep = if ctx.to.cfg.contains('\\') {
-                            "\\"
-                        } else {
-                            "/"
-                        };
+                        let sep = if ctx.to.cfg.contains('\\') { "\\" } else { "/" };
                         *s = format!("{}{}", ctx.to.cfg, rest.replace('/', sep));
                         return;
                     }
@@ -477,12 +477,11 @@ fn commands_of(settings: &Map<String, Value>, runs: &mut Vec<String>) {
         }
     }
     if let Some(p) = settings.get("permissions") {
-        let n = p
-            .get("allow")
-            .and_then(Value::as_array)
-            .map_or(0, Vec::len);
+        let n = p.get("allow").and_then(Value::as_array).map_or(0, Vec::len);
         if n > 0 {
-            runs.push(format!("{n} commande(s) ou outil(s) autorisés sans demander"));
+            runs.push(format!(
+                "{n} commande(s) ou outil(s) autorisés sans demander"
+            ));
         }
         if let Some(m) = p.get("defaultMode").and_then(Value::as_str) {
             runs.push(format!("mode d'autorisation : {}", assainir(m, 30)));
@@ -503,7 +502,10 @@ fn secret_file(name: &str) -> bool {
         || n.starts_with(".env.")
         || n.ends_with(".env")
         || n == ".envrc"
-        || matches!(stem, "credentials" | "secrets" | "id_rsa" | "id_dsa" | "id_ecdsa" | "id_ed25519")
+        || matches!(
+            stem,
+            "credentials" | "secrets" | "id_rsa" | "id_dsa" | "id_ecdsa" | "id_ed25519"
+        )
         || matches!(
             n.as_str(),
             ".credentials.json"
@@ -519,9 +521,18 @@ fn secret_file(name: &str) -> bool {
                 | "auth.json"
                 | "settings.local.json"
         )
-        || [".pem", ".key", ".p12", ".pfx", ".ppk", ".jks", ".keystore", ".token"]
-            .iter()
-            .any(|e| n.ends_with(e))
+        || [
+            ".pem",
+            ".key",
+            ".p12",
+            ".pfx",
+            ".ppk",
+            ".jks",
+            ".keystore",
+            ".token",
+        ]
+        .iter()
+        .any(|e| n.ends_with(e))
 }
 
 /// Ce qu'on ne sait pas relire.
@@ -597,11 +608,13 @@ impl Plan {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         if secret_file(&name) {
-            self.refused.push(format!("{} (fichier de clés)", show(&rel)));
+            self.refused
+                .push(format!("{} (fichier de clés)", show(&rel)));
             return;
         }
         if opaque_file(&name) || meta.len() > MAX_FILE {
-            self.refused.push(format!("{} (impossible à relire)", show(&rel)));
+            self.refused
+                .push(format!("{} (impossible à relire)", show(&rel)));
             return;
         }
         let src = ctx.from.join(&rel);
@@ -618,18 +631,22 @@ impl Plan {
                         .extend(removed.iter().map(|r| format!("{} {r}", show(&rel))));
                     match to_json(&v) {
                         Ok(out) if !secrets::in_bytes(&out) => self.put_bytes(ctx, rel, out),
-                        _ => self.refused.push(format!("{} (contient une clé)", show(&rel))),
+                        _ => self
+                            .refused
+                            .push(format!("{} (contient une clé)", show(&rel))),
                     }
                     return;
                 }
                 if tainted {
-                    self.refused.push(format!("{} (contient une clé)", show(&rel)));
+                    self.refused
+                        .push(format!("{} (contient une clé)", show(&rel)));
                     return;
                 }
             }
         }
         if secrets::in_bytes(&bytes) {
-            self.refused.push(format!("{} (contient une clé)", show(&rel)));
+            self.refused
+                .push(format!("{} (contient une clé)", show(&rel)));
             return;
         }
         self.put(ctx, rel, Content::File(src), digest(&bytes), mode_of(meta));
@@ -896,8 +913,14 @@ fn describe(plan: &Plan, from: &str, to: &str) {
     eprintln!("Jamais copiés : connexions, conversations, historique, caches.");
     for (title, list) in [
         ("Clés retirées de la copie", &plan.removed),
-        ("Liés au compte ou à une clé, non repris", &plan.accounts_only),
-        ("Réglages que Baluchon ne connaît pas, non repris", &plan.unknown),
+        (
+            "Liés au compte ou à une clé, non repris",
+            &plan.accounts_only,
+        ),
+        (
+            "Réglages que Baluchon ne connaît pas, non repris",
+            &plan.unknown,
+        ),
         ("Fichiers écartés", &plan.refused),
         ("Liens non suivis", &plan.links),
         ("Liens ou obstacles à l'arrivée, non écrits", &plan.blocked),
@@ -909,10 +932,11 @@ fn describe(plan: &Plan, from: &str, to: &str) {
     for n in plan.notes.iter().take(8) {
         eprintln!("{n}");
     }
-    let tools = plan
-        .items
-        .iter()
-        .any(|i| ["skills", "commands", "agents", "plugins"].iter().any(|t| i.rel.starts_with(t)));
+    let tools = plan.items.iter().any(|i| {
+        ["skills", "commands", "agents", "plugins"]
+            .iter()
+            .any(|t| i.rel.starts_with(t))
+    });
     if !plan.items.is_empty() && (!plan.runs.is_empty() || tools) {
         eprintln!("Attention, ceci s'exécutera sous le compte « {to} » :");
         for r in plan.runs.iter().take(20) {
@@ -1002,7 +1026,8 @@ pub fn run(env: &Env, root: &Root, cmd: SettingsCmd) -> Result<i32> {
             .unwrap_or(false);
         if !a.machine || guest {
             return Err(CcpError::Usage(
-                "les réglages de cet ordinateur ne se reprennent que sur un poste déclaré à toi".into(),
+                "les réglages de cet ordinateur ne se reprennent que sur un poste déclaré à toi"
+                    .into(),
             ));
         }
         env.home.join(".claude")
