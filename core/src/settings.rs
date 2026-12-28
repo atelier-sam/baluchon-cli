@@ -8,8 +8,8 @@
 //! En deux temps, comme `resume` : sans `--accord`, on décrit sur stderr et on rend un code ;
 //! avec, on recalcule tout et on n'écrit que si le code est le même.
 
-use crate::atomic::write_atomic;
-use crate::env::{now_s, Env};
+mod transaction;
+use crate::env::Env;
 use crate::error::{CcpError, Result};
 use crate::folder;
 use crate::lock::{self, Acquire, LockState};
@@ -20,7 +20,11 @@ use clap::{Args, Subcommand};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use std::fs;
+use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+use transaction::apply;
+pub(crate) use transaction::recover;
 
 const MACHINE: &str = "ordinateur";
 /// L'ancien contenu de ce qu'on remplace, dans le compte d'arrivée.
@@ -201,6 +205,7 @@ enum Content {
 struct Item {
     rel: PathBuf,
     content: Content,
+    len: u64,
     sha: [u8; 32],
     /// Empreinte de ce qui sera remplacé.
     old: Option<[u8; 32]>,
@@ -211,13 +216,14 @@ struct Item {
 #[derive(Default)]
 struct Plan {
     items: Vec<Item>,
+    pending: Vec<(PathBuf, fs::Metadata)>,
+    linked_skills: usize,
     same: usize,
     removed: Vec<String>,
     accounts_only: Vec<String>,
     unknown: Vec<String>,
     refused: Vec<String>,
     links: Vec<String>,
-    blocked: Vec<String>,
     notes: Vec<String>,
     runs: Vec<String>,
 }
@@ -399,16 +405,44 @@ fn to_json(v: &Value) -> Result<Vec<u8>> {
     Ok(s.into_bytes())
 }
 
-/// Ce qui est déjà chez le compte d'arrivée, `None` s'il n'y a rien de lisible.
-fn read_object(path: &Path) -> Option<Map<String, Value>> {
-    let meta = fs::symlink_metadata(path).ok()?;
-    if !meta.is_file() {
-        return None;
+/// Ne jamais confondre une erreur de lecture et un fichier absent.
+pub(crate) fn read_optional(path: &Path) -> Result<Option<Vec<u8>>> {
+    match fs::symlink_metadata(path) {
+        Ok(m) if m.is_file() => Ok(Some(fs::read(path)?)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Ok(_) => Err(CcpError::Internal(
+            "fichier attendu, lien ou dossier trouvé".into(),
+        )),
+        Err(e) => Err(e.into()),
     }
-    match serde_json::from_slice(&fs::read(path).ok()?) {
-        Ok(Value::Object(m)) => Some(m),
-        _ => None,
+}
+
+fn destination(dir: &Path, rel: &Path) -> Result<Option<Vec<u8>>> {
+    if !writable(dir, rel) {
+        return Err(CcpError::Internal(format!(
+            "{} : lien ou obstacle à l'arrivée",
+            show(rel)
+        )));
     }
+    read_optional(&dir.join(rel))
+        .map_err(|e| CcpError::Internal(format!("{} illisible à l'arrivée : {e}", show(rel))))
+}
+
+pub(crate) fn edit_guard(p: &ProfileDir) -> Result<lock::SessionGuard> {
+    let guard = match lock::try_acquire(p) {
+        Acquire::Got(g) => g,
+        Acquire::Busy => {
+            return Err(CcpError::SessionBusy(format!(
+                "« {} » est occupé, ferme ses fenêtres puis recommence",
+                p.name
+            )))
+        }
+        Acquire::Unsupported(why) => {
+            return Err(CcpError::Internal(format!("{why} : écriture refusée")))
+        }
+    };
+    recover(p)?;
+    Ok(guard)
 }
 
 /// Entrée par entrée pour les listes nommées, le reste est remplacé par l'origine.
@@ -576,33 +610,69 @@ fn writable(dest: &Path, rel: &Path) -> bool {
 }
 
 impl Plan {
-    /// Ajoute un fichier à écrire, sauf s'il est déjà identique.
-    fn put(&mut self, ctx: &Ctx, rel: PathBuf, content: Content, sha: [u8; 32], mode: Option<u32>) {
-        if !writable(&ctx.to.dir, &rel) {
-            self.blocked.push(show(&rel));
-            return;
-        }
-        let old = fs::read(ctx.to.dir.join(&rel)).ok().map(|b| digest(&b));
+    fn put_bytes(&mut self, rel: PathBuf, bytes: Vec<u8>, old: Option<[u8; 32]>) {
+        let sha = digest(&bytes);
         if old == Some(sha) {
             self.same += 1;
             return;
         }
         self.items.push(Item {
             rel,
-            content,
+            len: bytes.len() as u64,
+            content: Content::Bytes(bytes),
             sha,
             old,
-            mode,
+            mode: None,
         });
     }
 
-    fn put_bytes(&mut self, ctx: &Ctx, rel: PathBuf, bytes: Vec<u8>) {
-        let sha = digest(&bytes);
-        self.put(ctx, rel, Content::Bytes(bytes), sha, None);
+    /// Une seule lecture fournit les valeurs fusionnées ET l'empreinte soumise à accord.
+    fn merge_object(
+        &mut self,
+        ctx: &Ctx,
+        rel: PathBuf,
+        mut src: Map<String, Value>,
+        deep: &[&str],
+    ) -> Result<()> {
+        let bytes = destination(&ctx.to.dir, &rel)?;
+        let old = match &bytes {
+            None => Map::new(),
+            Some(b) => serde_json::from_slice::<Map<String, Value>>(b).map_err(|_| {
+                CcpError::Internal(format!(
+                    "{} illisible à l'arrivée, rien n'est remplacé",
+                    show(&rel)
+                ))
+            })?,
+        };
+        if rel == Path::new("settings.json") {
+            // Une barre locale conserve son chemin et sa sauvegarde. Une commande
+            // personnelle reste transférable vers un compte sans barre.
+            if old.contains_key("statusLine")
+                || src
+                    .get("statusLine")
+                    .and_then(|v| v.get("command"))
+                    .and_then(Value::as_str)
+                    .is_some_and(|c| crate::bar::local_bar(&ctx.from, c))
+            {
+                src.remove("statusLine");
+            }
+            commands_of(&src, &mut self.runs);
+        }
+        let merged = merge(old.clone(), src, deep);
+        if merged == old {
+            self.same += 1;
+        } else {
+            self.put_bytes(
+                rel,
+                to_json(&Value::Object(merged))?,
+                bytes.as_deref().map(digest),
+            );
+        }
+        Ok(())
     }
 
     /// Un fichier d'une compétence ou d'une extension.
-    fn file(&mut self, ctx: &Ctx, rel: PathBuf, meta: &fs::Metadata) {
+    fn file(&mut self, ctx: &Ctx, rel: PathBuf, meta: &fs::Metadata) -> Result<()> {
         let name = rel
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -610,18 +680,25 @@ impl Plan {
         if secret_file(&name) {
             self.refused
                 .push(format!("{} (fichier de clés)", show(&rel)));
-            return;
+            return Ok(());
         }
         if opaque_file(&name) || meta.len() > MAX_FILE {
             self.refused
                 .push(format!("{} (impossible à relire)", show(&rel)));
-            return;
+            return Ok(());
         }
         let src = ctx.from.join(&rel);
         let Ok(bytes) = fs::read(&src) else {
             self.refused.push(format!("{} (illisible)", show(&rel)));
-            return;
+            return Ok(());
         };
+        let old = destination(&ctx.to.dir, &rel)?.as_deref().map(digest);
+        let sha = digest(&bytes);
+        // Rien ne va être écrit : aucune clé ne peut passer par cette voie.
+        if old == Some(sha) {
+            self.same += 1;
+            return Ok(());
+        }
         if name.to_ascii_lowercase().ends_with(".json") {
             if let Ok(mut v) = serde_json::from_slice::<Value>(&bytes) {
                 let mut removed = Vec::new();
@@ -630,26 +707,34 @@ impl Plan {
                     self.removed
                         .extend(removed.iter().map(|r| format!("{} {r}", show(&rel))));
                     match to_json(&v) {
-                        Ok(out) if !secrets::in_bytes(&out) => self.put_bytes(ctx, rel, out),
+                        Ok(out) if !secrets::in_bytes(&out) => self.put_bytes(rel, out, old),
                         _ => self
                             .refused
                             .push(format!("{} (contient une clé)", show(&rel))),
                     }
-                    return;
+                    return Ok(());
                 }
                 if tainted {
                     self.refused
                         .push(format!("{} (contient une clé)", show(&rel)));
-                    return;
+                    return Ok(());
                 }
             }
         }
         if secrets::in_bytes(&bytes) {
             self.refused
                 .push(format!("{} (contient une clé)", show(&rel)));
-            return;
+            return Ok(());
         }
-        self.put(ctx, rel, Content::File(src), digest(&bytes), mode_of(meta));
+        self.items.push(Item {
+            rel,
+            len: bytes.len() as u64,
+            content: Content::File(src),
+            sha,
+            old,
+            mode: mode_of(meta),
+        });
+        Ok(())
     }
 
     fn walk(&mut self, ctx: &Ctx, rel: &Path, plugins: bool, depth: usize) {
@@ -658,9 +743,13 @@ impl Plan {
             return;
         };
         if meta.file_type().is_symlink() {
-            self.links.push(show(rel));
+            if rel.parent() == Some(Path::new("skills")) {
+                self.linked_skills += 1;
+            } else {
+                self.links.push(show(rel));
+            }
         } else if meta.is_file() {
-            self.file(ctx, rel.to_path_buf(), &meta);
+            self.pending.push((rel.to_path_buf(), meta));
         } else if meta.is_dir() {
             if depth > MAX_DEPTH {
                 self.refused.push(format!("{} (trop profond)", show(rel)));
@@ -688,7 +777,20 @@ impl Plan {
                     }
                     continue;
                 }
-                if matches!(low.as_str(), ".ds_store" | "thumbs.db" | "desktop.ini") {
+                if low.starts_with("._")
+                    || matches!(
+                        low.as_str(),
+                        ".ds_store"
+                            | "thumbs.db"
+                            | "desktop.ini"
+                            | ".trash"
+                            | ".trashes"
+                            | ".spotlight-v100"
+                            | ".fseventsd"
+                            | "$recycle.bin"
+                            | "__macosx"
+                    )
+                {
                     continue;
                 }
                 self.walk(ctx, &rel.join(&n), plugins, depth + 1);
@@ -738,29 +840,12 @@ impl Plan {
         if src.is_empty() {
             return Ok(());
         }
-        commands_of(&src, &mut self.runs);
-        if !writable(&ctx.to.dir, &rel) {
-            self.blocked.push(show(&rel));
-            return Ok(());
-        }
-        let path = ctx.to.dir.join(&rel);
-        let old = read_object(&path);
-        if old.is_none() && path.exists() {
-            self.notes
-                .push("settings.json d'arrivée illisible : remplacé, l'ancien est gardé".into());
-        }
-        let merged = merge(
-            old.clone().unwrap_or_default(),
+        self.merge_object(
+            ctx,
+            rel,
             src,
             &["env", "enabledPlugins", "extraKnownMarketplaces"],
-        );
-        if old.as_ref() == Some(&merged) {
-            self.same += 1;
-            return Ok(());
-        }
-        let bytes = to_json(&Value::Object(merged))?;
-        self.put_bytes(ctx, rel, bytes);
-        Ok(())
+        )
     }
 
     /// `installed_plugins.json` et `known_marketplaces.json` : filtrés, déplacés, fusionnés.
@@ -788,15 +873,72 @@ impl Plan {
         let Value::Object(src) = v else {
             return Ok(());
         };
-        let path = ctx.to.dir.join(&rel);
-        let old = read_object(&path);
-        let merged = merge(old.clone().unwrap_or_default(), src, &["plugins"]);
-        if old.as_ref() == Some(&merged) {
-            self.same += 1;
-            return Ok(());
+        self.merge_object(ctx, rel, src, &["plugins"])
+    }
+
+    /// L'ordre du parcours fixe le résumé et le code, quel que soit
+    /// l'ordre de fin des lectures. Les gros fichiers restent dans les lecteurs.
+    fn scan(&mut self, ctx: &Ctx, start: Instant) -> Result<()> {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            mpsc,
+        };
+        let files = std::mem::take(&mut self.pending);
+        let total = files.len();
+        let workers = std::thread::available_parallelism()
+            .map_or(2, usize::from)
+            .min(8)
+            .min(total);
+        let next = AtomicUsize::new(0);
+        let mut results = Vec::with_capacity(total);
+        let terminal = io::stderr().is_terminal();
+        std::thread::scope(|scope| -> Result<()> {
+            let (tx, rx) = mpsc::channel();
+            for _ in 0..workers {
+                let (tx, files, next) = (tx.clone(), &files, &next);
+                std::thread::Builder::new().spawn_scoped(scope, move || loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some((rel, meta)) = files.get(i) else {
+                        break;
+                    };
+                    let mut part = Plan::default();
+                    let result = part.file(ctx, rel.clone(), meta).map(|()| part);
+                    if tx.send((i, result)).is_err() {
+                        break;
+                    }
+                })?;
+            }
+            drop(tx);
+            let mut last = start;
+            while results.len() < total {
+                match rx.recv_timeout(Duration::from_millis(100)) {
+                    Ok(r) => results.push(r),
+                    Err(mpsc::RecvTimeoutError::Disconnected) => {
+                        return Err(CcpError::Internal("lecture interrompue".into()))
+                    }
+                    Err(_) => {}
+                }
+                if terminal
+                    && start.elapsed() >= Duration::from_secs(1)
+                    && (last.elapsed() >= Duration::from_millis(100) || results.len() == total)
+                {
+                    eprint!("\rFichiers examinés : {} / {total}", results.len());
+                    last = Instant::now();
+                }
+            }
+            if last != start {
+                eprintln!();
+            }
+            Ok(())
+        })?;
+        results.sort_unstable_by_key(|r| r.0);
+        for (_, part) in results {
+            let part = part?;
+            self.items.extend(part.items);
+            self.same += part.same;
+            self.removed.extend(part.removed);
+            self.refused.extend(part.refused);
         }
-        let bytes = to_json(&Value::Object(merged))?;
-        self.put_bytes(ctx, rel, bytes);
         Ok(())
     }
 
@@ -819,6 +961,7 @@ impl Plan {
 }
 
 fn build(ctx: &Ctx) -> Result<Plan> {
+    let start = Instant::now();
     let mut plan = Plan::default();
     plan.settings(ctx)?;
     for top in FILES.iter().chain(DIRS) {
@@ -837,6 +980,7 @@ fn build(ctx: &Ctx) -> Result<Plan> {
         }
         _ => {}
     }
+    plan.scan(ctx, start)?;
     Ok(plan)
 }
 
@@ -923,11 +1067,15 @@ fn describe(plan: &Plan, from: &str, to: &str) {
         ),
         ("Fichiers écartés", &plan.refused),
         ("Liens non suivis", &plan.links),
-        ("Liens ou obstacles à l'arrivée, non écrits", &plan.blocked),
     ] {
         if !list.is_empty() {
             eprintln!("{title} : {}", some(list));
         }
+    }
+    match plan.linked_skills {
+        0 => {}
+        1 => eprintln!("Une compétence est un lien. Elle n’est pas reprise."),
+        n => eprintln!("{n} compétences sont des liens. Elles ne sont pas reprises."),
     }
     for n in plan.notes.iter().take(8) {
         eprintln!("{n}");
@@ -953,58 +1101,6 @@ fn describe(plan: &Plan, from: &str, to: &str) {
 
 // --------------------------------------------------------------------- écriture
 
-fn apply(plan: &Plan, to: &ProfileDir) -> Result<usize> {
-    let io = |what: &str, rel: &Path, e: std::io::Error| {
-        CcpError::Internal(format!("{what} {} : {e}", show(rel)))
-    };
-    let mut stamp = to.dir.join(BACKUP_DIR).join(now_s().to_string());
-    let mut n = 2;
-    while stamp.exists() {
-        stamp = to.dir.join(BACKUP_DIR).join(format!("{}-{n}", now_s()));
-        n += 1;
-    }
-    let mut done = 0;
-    for item in &plan.items {
-        let bytes = match &item.content {
-            Content::Bytes(b) => b.clone(),
-            Content::File(src) => fs::read(src).map_err(|e| io("lecture de", &item.rel, e))?,
-        };
-        if digest(&bytes) != item.sha || !writable(&to.dir, &item.rel) {
-            return Err(CcpError::Internal(format!(
-                "{} a changé pendant la copie ({done} fichier(s) déjà copiés) : relance la commande",
-                show(&item.rel)
-            )));
-        }
-        let dest = to.dir.join(&item.rel);
-        if item.old.is_some() {
-            // L'ancien n'est remplacé qu'une fois sa copie relue.
-            let keep = stamp.join(&item.rel);
-            let old = fs::read(&dest).map_err(|e| io("lecture de", &item.rel, e))?;
-            fs::create_dir_all(keep.parent().unwrap_or(&stamp))
-                .and_then(|()| write_atomic(&keep, &old))
-                .map_err(|e| io("sauvegarde de", &item.rel, e))?;
-            if fs::read(&keep).ok().as_deref() != Some(old.as_slice()) {
-                return Err(CcpError::Internal(format!(
-                    "sauvegarde de {} non relue : rien de plus n'est remplacé",
-                    show(&item.rel)
-                )));
-            }
-        }
-        if let Some(dir) = dest.parent() {
-            fs::create_dir_all(dir).map_err(|e| io("dossier de", &item.rel, e))?;
-        }
-        write_atomic(&dest, &bytes).map_err(|e| io("écriture de", &item.rel, e))?;
-        #[cfg(unix)]
-        if let Some(mode) = item.mode {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&dest, fs::Permissions::from_mode(mode))
-                .map_err(|e| io("droits de", &item.rel, e))?;
-        }
-        done += 1;
-    }
-    Ok(done)
-}
-
 pub fn run(env: &Env, root: &Root, cmd: SettingsCmd) -> Result<i32> {
     let SettingsCmd::Copy(a) = cmd;
     let accounts = folder::accounts(root);
@@ -1019,7 +1115,12 @@ pub fn run(env: &Env, root: &Root, cmd: SettingsCmd) -> Result<i32> {
     }
     let to = root.profile(&Profile::parse(&a.to)?);
     let from = if accounts.contains(&a.from) {
-        root.profile(&Profile::parse(&a.from)?).dir
+        let source = root.profile(&Profile::parse(&a.from)?);
+        if transaction::pending(&source)? {
+            // Ne pas propager le contenu intermédiaire d'une copie précédente.
+            let _guard = edit_guard(&source)?;
+        }
+        source.dir
     } else if a.from == MACHINE {
         let guest = crate::remote::conf::local_hostname()
             .map(|h| crate::remote::conf::read_trust(root, &h) == crate::remote::conf::Trust::Guest)
@@ -1064,6 +1165,12 @@ pub fn run(env: &Env, root: &Root, cmd: SettingsCmd) -> Result<i32> {
         from_names: names,
         to: &to,
     };
+    // Même un aperçu doit d'abord restaurer une installation interrompue.
+    let _guard = if a.accord.is_some() || transaction::pending(&to)? {
+        Some(edit_guard(&to)?)
+    } else {
+        None
+    };
     let Some(accord) = &a.accord else {
         let plan = build(&ctx)?;
         describe(&plan, &a.from, &a.to);
@@ -1076,15 +1183,6 @@ pub fn run(env: &Env, root: &Root, cmd: SettingsCmd) -> Result<i32> {
             ))?;
         }
         return Ok(0);
-    };
-    // Personne n'ouvre le compte pendant qu'on y écrit.
-    let _guard = match lock::try_acquire(&to) {
-        Acquire::Got(g) => Some(g),
-        Acquire::Busy => return Err(busy()),
-        Acquire::Unsupported(why) => {
-            eprintln!("baluchon-core : {why}");
-            None
-        }
     };
     let plan = build(&ctx)?;
     if &plan.code(&a.from, &a.to) != accord {

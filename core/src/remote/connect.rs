@@ -151,23 +151,18 @@ pub fn prepare(
     common: &Common,
     quiet: bool,
 ) -> Result<Prepared> {
-    let asset = pins::cloudflared_asset(deps.os, deps.arch).ok_or_else(|| {
-        CcpError::Usage(format!(
-            "pas de cloudflared épinglé pour {}-{} : plateforme non prise en charge",
-            deps.os, deps.arch
-        ))
-    })?;
-    let dir = cloudflared::tool_dir(root, deps.os, deps.arch);
-    let installed = cloudflared::ensure(
-        &dir,
-        cloudflared::exe_name(deps.os),
-        asset,
-        deps.download_base,
-        deps.fetch,
-        &mut |m| eprintln!("baluchon-core : {m}"),
-    )?;
-    let installed = cloudflared::runnable(env, installed, asset)?;
+    prepare_routed(env, root, deps, target, common, quiet, |_| {})
+}
 
+pub(super) fn prepare_routed(
+    env: &Env,
+    root: &Root,
+    deps: &Deps,
+    target: Target,
+    common: &Common,
+    quiet: bool,
+    route: impl FnOnce(&mut Prepared),
+) -> Result<Prepared> {
     let rdir = remote_dir(root);
     std::fs::create_dir_all(&rdir)
         .map_err(|e| io_err("dossier config/remote impossible à créer", e))?;
@@ -192,16 +187,48 @@ pub fn prepare(
         .map_err(|e| io_err("ssh_config du portable impossible à écrire", e))?;
     }
     let options = ssh_options(deps.style, &cfg, &kh, target.pin.as_ref(), common, quiet)?;
-    let old_path = std::env::var_os("PATH");
-    let proxy = proxy_env(deps.style, &installed.exe, old_path.as_ref())?;
-    Ok(Prepared {
+    // Les chemins sont purement indicatifs en direct. Aucun accès au programme
+    // ni changement du PATH avant d'avoir choisi la route.
+    let dir = cloudflared::tool_dir(root, deps.os, deps.arch);
+    let mut prepared = Prepared {
         ssh: find_ssh(env, root),
         options,
-        proxy,
+        proxy: ProxyEnv {
+            path: None,
+            var: None,
+            cwd: None,
+        },
         target,
-        cloudflared: installed,
+        cloudflared: Installed {
+            exe: dir.join(cloudflared::exe_name(deps.os)),
+            dir,
+        },
         via: None,
-    })
+    };
+    route(&mut prepared);
+    if prepared.via.is_some() {
+        return Ok(prepared);
+    }
+    let asset = pins::cloudflared_asset(deps.os, deps.arch).ok_or_else(|| {
+        CcpError::Usage(format!(
+            "pas de cloudflared épinglé pour {}-{} : plateforme non prise en charge",
+            deps.os, deps.arch
+        ))
+    })?;
+    let installed = cloudflared::ensure(
+        &prepared.cloudflared.dir,
+        cloudflared::exe_name(deps.os),
+        asset,
+        deps.download_base,
+        deps.fetch,
+        &mut |m| eprintln!("baluchon-core : {m}"),
+    )?;
+    let installed = cloudflared::runnable(env, installed, asset)?;
+
+    let old_path = std::env::var_os("PATH");
+    prepared.proxy = proxy_env(deps.style, &installed.exe, old_path.as_ref())?;
+    prepared.cloudflared = installed;
+    Ok(prepared)
 }
 
 // ------------------------------------------------------------ commandes distantes

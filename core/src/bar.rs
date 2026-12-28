@@ -5,11 +5,12 @@
 //! Max, après la première réponse ; sinon on montre le dernier relevé de Baluchon, avec son
 //! heure. Aucun appel réseau, aucune erreur affichée : une barre ne doit rien interrompre.
 
-use crate::atomic::write_atomic;
+use crate::atomic::write_checked;
 use crate::env::now_s;
 use crate::error::{CcpError, Result};
 use crate::folder;
 use crate::root::{Profile, ProfileDir, Root};
+use crate::settings::{edit_guard, read_optional};
 use crate::{cache, timefmt};
 use clap::Subcommand;
 use jiff::tz::TimeZone;
@@ -82,67 +83,51 @@ fn current_account(root: &Root, input: Option<&Value>) -> Option<ProfileDir> {
 }
 
 /// Les quotas que Claude vient de donner. Une fenêtre déjà remise à zéro ne dit plus rien.
-fn live(input: Option<&Value>, now: i64) -> Vec<String> {
-    let mut out = Vec::new();
-    let Some(limits) = input.and_then(|v| v.get("rate_limits")) else {
-        return out;
-    };
-    for (key, label) in [("five_hour", "5 h"), ("seven_day", "7 j")] {
-        let Some(w) = limits.get(key) else { continue };
-        let Some(pct) = w.get("used_percentage").and_then(Value::as_f64) else {
-            continue;
-        };
-        let past = w
-            .get("resets_at")
-            .and_then(Value::as_i64)
-            .is_some_and(|r| r <= now);
-        if !past {
-            out.push(format!("{label} {:.0} %", pct.clamp(0.0, 999.0)));
-        }
+fn live(input: Option<&Value>, key: &str, now: i64) -> Option<String> {
+    let w = input?.get("rate_limits")?.get(key)?;
+    if w.get("resets_at")
+        .and_then(Value::as_i64)
+        .is_some_and(|r| r <= now)
+    {
+        return None;
     }
-    out
-}
-
-/// Le dernier relevé de Baluchon, avec son heure.
-fn cached(p: &ProfileDir, now: i64, tz: &TimeZone) -> Option<(Vec<String>, String)> {
-    let u = cache::load(p)?.usage?;
-    let mut out = Vec::new();
-    for (bucket, label, window) in [
-        (&u.five_hour, "5 h", FIVE_HOURS),
-        (&u.seven_day, "7 j", SEVEN_DAYS),
-    ] {
-        let Some(b) = bucket else { continue };
-        let past = match b.resets_at.as_deref().and_then(timefmt::parse_epoch) {
-            Some(r) => r <= now,
-            None => now - u.checked_at >= window,
-        };
-        if !past {
-            out.push(format!("{label} {} %", b.pct));
-        }
-    }
-    let when = timefmt::resume(u.checked_at, now, tz);
-    // « 14:00 » le jour même, « jeu. 14:00 » sinon.
-    let when = if when.contains(' ') {
-        format!("relevé {when}")
-    } else {
-        format!("relevé à {when}")
-    };
-    (!out.is_empty()).then_some((out, when))
+    let pct = w.get("used_percentage")?.as_f64()?;
+    Some(format!("{:.0} %", pct.clamp(0.0, 999.0)))
 }
 
 fn line(p: &ProfileDir, input: Option<&Value>) -> String {
     let now = now_s();
     let mut parts = vec![baluchon_texte::assainir(p.name.as_str(), 40)];
-    let fresh = live(input, now);
-    if !fresh.is_empty() {
-        parts.extend(fresh);
-        parts.join(" · ")
-    } else if let Some((old, when)) = cached(p, now, &TimeZone::system()) {
-        parts.extend(old);
-        format!("{} ({when})", parts.join(" · "))
-    } else {
-        parts.join("")
+    let cached = std::cell::OnceCell::new();
+    for (key, label, window) in [
+        ("five_hour", "5 h", FIVE_HOURS),
+        ("seven_day", "7 j", SEVEN_DAYS),
+    ] {
+        if let Some(pct) = live(input, key, now) {
+            parts.push(format!("{label} {pct}"));
+            continue;
+        }
+        let Some(u) = cached.get_or_init(|| cache::load(p)?.usage) else {
+            continue;
+        };
+        let bucket = if key == "five_hour" {
+            &u.five_hour
+        } else {
+            &u.seven_day
+        };
+        let Some(b) = bucket else { continue };
+        let past = b
+            .resets_at
+            .as_deref()
+            .and_then(timefmt::parse_epoch)
+            .map_or_else(|| now.saturating_sub(u.checked_at) >= window, |r| r <= now);
+        if !past {
+            let when = timefmt::resume(u.checked_at, now, &TimeZone::system());
+            let at = if when.contains(' ') { "" } else { "à " };
+            parts.push(format!("{label} {} % (relevé {at}{when})", b.pct));
+        }
     }
+    parts.join(" · ")
 }
 
 /// Toujours en succès, et muet quand on ne sait pas quoi dire.
@@ -181,59 +166,188 @@ fn command(root: &Root) -> Result<String> {
     ))
 }
 
-fn our_command(bar: Option<&Value>) -> Option<&str> {
-    bar?.get("command")?
-        .as_str()
-        .filter(|c| c.contains("baluchon-core") && c.trim_end().ends_with(" bar render"))
-}
-
-enum Settings {
-    /// Le booléen dit si le fichier existait.
-    Read(Map<String, Value>, bool),
-    /// Lien ou JSON illisible : on n'y touche pas.
-    Unusable,
-}
-
-fn read_settings(p: &ProfileDir) -> Settings {
-    let path = p.dir.join("settings.json");
-    match fs::symlink_metadata(&path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Settings::Read(Map::new(), false),
-        Ok(m) if m.is_file() => match fs::read(&path)
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-        {
-            Some(Value::Object(m)) => Settings::Read(m, true),
-            _ => Settings::Unusable,
-        },
-        _ => Settings::Unusable,
-    }
-}
-
-fn write_json(path: &Path, v: &Value) -> Result<()> {
-    let mut s = serde_json::to_string_pretty(v)
-        .map_err(|e| CcpError::Internal(format!("sérialisation des réglages : {e}")))?;
-    s.push('\n');
-    write_atomic(path, s.as_bytes())
-        .map_err(|e| CcpError::Internal(format!("écriture des réglages impossible : {e}")))
-}
-
 fn ours(command: &str) -> Value {
     json!({ "type": "command", "command": command })
 }
 
-/// À chaque lancement : la clé USB change de lettre ou passe d'un Mac à un PC, et notre barre
-/// doit désigner le noyau d'ici. Meilleur effort, jamais bloquant.
+// Une ancienne installation peut avoir perdu son fichier de sauvegarde.
+// Cette forme suffit pour écarter une barre de la copie, jamais pour la retirer.
+fn generated(c: &str) -> bool {
+    let Some((exe, root)) = c
+        .strip_suffix(" bar render")
+        .and_then(|v| v.split_once(" --root "))
+    else {
+        return false;
+    };
+    let unquote = |s: &str| {
+        let raw = s
+            .strip_prefix('\'')?
+            .strip_suffix('\'')?
+            .replace(r"'\''", "'");
+        (quote(&raw) == s && !raw.is_empty()).then_some(raw)
+    };
+    unquote(exe).is_some_and(|e| {
+        matches!(
+            e.rsplit('/').next(),
+            Some("baluchon-core" | "baluchon-core.exe")
+        )
+    }) && unquote(root).is_some()
+}
+
+pub(crate) fn local_bar(dir: &Path, c: &str) -> bool {
+    if generated(c) {
+        return true;
+    }
+    // Une édition peut donner un autre nom au noyau. La commande mémorisée
+    // fait foi aussi dans ce cas. Une sauvegarde douteuse reste sur place.
+    match read_optional(&dir.join(BEFORE)) {
+        Ok(None) => false,
+        Ok(Some(bytes)) => serde_json::from_slice::<Value>(&bytes).map_or(true, |v| {
+            v.get("commande").and_then(Value::as_str) == Some(c)
+                || v.get("transition").and_then(Value::as_str) == Some(c)
+        }),
+        Err(_) => true,
+    }
+}
+
+struct Document {
+    path: PathBuf,
+    bytes: Option<Vec<u8>>,
+    map: Map<String, Value>,
+}
+
+impl Document {
+    fn read(p: &ProfileDir, name: &str) -> Result<Self> {
+        let path = p.dir.join(name);
+        let invalid = || {
+            CcpError::Internal(format!(
+                "{} : {name} illisible, rien n'est remplacé",
+                p.name
+            ))
+        };
+        let bytes = read_optional(&path).map_err(|_| invalid())?;
+        let map = match &bytes {
+            None => Map::new(),
+            Some(b) => serde_json::from_slice::<Map<String, Value>>(b).map_err(|_| invalid())?,
+        };
+        Ok(Self { path, bytes, map })
+    }
+
+    fn unchanged(&self) -> std::io::Result<()> {
+        if read_optional(&self.path).map_err(std::io::Error::other)? != self.bytes {
+            return Err(std::io::Error::other("les réglages ont changé, recommence"));
+        }
+        Ok(())
+    }
+
+    fn save(&mut self, other: &Self) -> Result<()> {
+        let mut bytes = serde_json::to_vec_pretty(&self.map).map_err(std::io::Error::other)?;
+        bytes.push(b'\n');
+        write_checked(&self.path, &bytes, None, || {
+            other.unchanged()?;
+            self.unchanged()
+        })?;
+        self.bytes = Some(bytes);
+        self.unchanged()?;
+        Ok(())
+    }
+
+    fn before(p: &ProfileDir) -> Result<Self> {
+        let doc = Self::read(p, BEFORE)?;
+        if doc.bytes.is_some()
+            && (!doc.map.contains_key("statusLine")
+                || !doc.map.get("fichier").is_some_and(Value::is_boolean)
+                || doc.map.get("commande").is_some_and(|v| !v.is_string()))
+        {
+            return Err(CcpError::Internal(format!(
+                "{} : sauvegarde de la barre invalide, rien n'est remplacé",
+                p.name
+            )));
+        }
+        Ok(doc)
+    }
+
+    fn installed(&self, before: &Self) -> bool {
+        let Some(current) = self.map.get("statusLine") else {
+            return false;
+        };
+        let Some(c) = current.get("command").and_then(Value::as_str) else {
+            return false;
+        };
+        if *current != ours(c) || before.bytes.is_none() {
+            return false;
+        }
+        if let Some(written) = before.map.get("commande") {
+            return written == c || before.map.get("transition").and_then(Value::as_str) == Some(c);
+        }
+        // Ancienne sauvegarde sans commande : exiger la forme exacte produite
+        // par quote, y compris les apostrophes échappées des chemins.
+        generated(c)
+    }
+
+    fn activate(&mut self, before: &mut Self, wanted: &str) -> Result<()> {
+        if self.installed(before) {
+            if self.map.get("statusLine") == Some(&ours(wanted)) {
+                return Ok(());
+            }
+            // L'ancien et le nouveau chemin restent reconnaissables en cas
+            // d'arrêt entre l'écriture de la sauvegarde et celle des réglages.
+            before.map.insert(
+                "transition".into(),
+                self.map["statusLine"]["command"].clone(),
+            );
+        } else {
+            if before.bytes.is_some()
+                && before.map.get("statusLine")
+                    != Some(self.map.get("statusLine").unwrap_or(&Value::Null))
+            {
+                return Err(CcpError::Internal(
+                    "Une ancienne sauvegarde de barre existe déjà. Elle est conservée.".into(),
+                ));
+            }
+            before.map.insert(
+                "statusLine".into(),
+                self.map.get("statusLine").cloned().unwrap_or(Value::Null),
+            );
+            before
+                .map
+                .insert("fichier".into(), Value::Bool(self.bytes.is_some()));
+            before.map.insert(
+                "presente".into(),
+                Value::Bool(self.map.contains_key("statusLine")),
+            );
+        }
+        before.map.insert("commande".into(), wanted.into());
+        before.save(self)?;
+        self.map.insert("statusLine".into(), ours(wanted));
+        self.save(before)?;
+        if before.map.remove("transition").is_some() {
+            before.save(self)?;
+        }
+        Ok(())
+    }
+}
+
 pub fn repair(root: &Root, p: &ProfileDir) {
-    let Settings::Read(mut map, true) = read_settings(p) else {
+    if let Ok(_guard) = edit_guard(p) {
+        repair_locked(root, p);
+    }
+}
+
+pub(crate) fn repair_locked(root: &Root, p: &ProfileDir) {
+    let Ok(mut settings) = Document::read(p, "settings.json") else {
         return;
     };
-    let Ok(wanted) = command(root) else { return };
-    if our_command(map.get("statusLine")).is_none_or(|c| c == wanted) {
+    if !settings.map.contains_key("statusLine") {
         return;
     }
-    if let Some(Value::Object(bar)) = map.get_mut("statusLine") {
-        bar.insert("command".into(), wanted.into());
-        let _ = write_json(&p.dir.join("settings.json"), &Value::Object(map));
+    let Ok(mut before) = Document::before(p) else {
+        return;
+    };
+    if settings.installed(&before) {
+        if let Ok(wanted) = command(root) {
+            let _ = settings.activate(&mut before, &wanted);
+        }
     }
 }
 
@@ -264,34 +378,14 @@ fn on(root: &Root, account: Option<&str>, replace: bool) -> Result<i32> {
     let mut foreign = Vec::new();
     for p in targets(root, account)? {
         let name = p.name.as_str().to_string();
-        let Settings::Read(mut map, existed) = read_settings(&p) else {
-            eprintln!("{name} : settings.json illisible ou lien, laissé tel quel.");
+        let _guard = edit_guard(&p)?;
+        let mut settings = Document::read(&p, "settings.json")?;
+        let mut before = Document::before(&p)?;
+        if settings.map.contains_key("statusLine") && !settings.installed(&before) && !replace {
+            foreign.push(name);
             continue;
-        };
-        let current = map.get("statusLine").cloned();
-        let mine = our_command(current.as_ref()).is_some();
-        if !mine {
-            if current.is_some() && !replace {
-                foreign.push(name);
-                continue;
-            }
-            // L'ancienne est rangée et relue avant d'être remplacée.
-            let keep = p.dir.join(BEFORE);
-            let before = json!({ "statusLine": current, "fichier": existed });
-            fs::create_dir_all(&p.dir)
-                .map_err(|e| CcpError::Internal(format!("dossier du compte : {e}")))?;
-            write_json(&keep, &before)?;
-            let back = fs::read(&keep)
-                .ok()
-                .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
-            if back.as_ref() != Some(&before) {
-                return Err(CcpError::Internal(format!(
-                    "{name} : ancienne barre non relue, rien n'est remplacé"
-                )));
-            }
         }
-        map.insert("statusLine".into(), ours(&wanted));
-        write_json(&p.dir.join("settings.json"), &Value::Object(map))?;
+        settings.activate(&mut before, &wanted)?;
         eprintln!("{name} : barre activée.");
     }
     if foreign.is_empty() {
@@ -306,35 +400,30 @@ fn on(root: &Root, account: Option<&str>, replace: bool) -> Result<i32> {
 fn off(root: &Root, account: Option<&str>) -> Result<i32> {
     for p in targets(root, account)? {
         let name = p.name.as_str().to_string();
-        let Settings::Read(mut map, existed) = read_settings(&p) else {
-            eprintln!("{name} : settings.json illisible ou lien, laissé tel quel.");
-            continue;
-        };
-        if !existed || our_command(map.get("statusLine")).is_none() {
-            eprintln!("{name} : la barre Baluchon n'est pas en place.");
+        let _guard = edit_guard(&p)?;
+        let mut settings = Document::read(&p, "settings.json")?;
+        let before = Document::before(&p)?;
+        if !settings.installed(&before) {
+            eprintln!("{name} : la barre Baluchon n'est pas en place ou sa sauvegarde est absente. Rien n'est retiré.");
             continue;
         }
-        let keep = p.dir.join(BEFORE);
-        let before = fs::read(&keep)
-            .ok()
-            .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
-        match before.as_ref().and_then(|v| v.get("statusLine")) {
-            Some(old) if !old.is_null() => {
-                map.insert("statusLine".into(), old.clone());
-            }
-            _ => {
-                map.remove("statusLine");
-            }
-        }
-        let path = p.dir.join("settings.json");
-        let created_by_us = before.as_ref().and_then(|v| v.get("fichier")) == Some(&false.into());
-        if map.is_empty() && created_by_us {
-            fs::remove_file(&path)
-                .map_err(|e| CcpError::Internal(format!("{name} : retrait impossible : {e}")))?;
+        let old = &before.map["statusLine"];
+        if !old.is_null() || before.map.get("presente") == Some(&Value::Bool(true)) {
+            settings.map.insert("statusLine".into(), old.clone());
         } else {
-            write_json(&path, &Value::Object(map))?;
+            settings.map.remove("statusLine");
         }
-        let _ = fs::remove_file(&keep);
+        if settings.map.is_empty() && before.map["fichier"] == false {
+            before.unchanged()?;
+            settings.unchanged()?;
+            fs::remove_file(&settings.path)?;
+            settings.bytes = None;
+        } else {
+            settings.save(&before)?;
+        }
+        settings.unchanged()?;
+        before.unchanged()?;
+        fs::remove_file(&before.path)?;
         eprintln!("{name} : barre retirée.");
     }
     Ok(0)
@@ -343,12 +432,13 @@ fn off(root: &Root, account: Option<&str>) -> Result<i32> {
 fn state(root: &Root) -> Result<i32> {
     let mut s = String::new();
     for p in targets(root, None)? {
-        let what = match read_settings(&p) {
-            Settings::Unusable => "settings.json illisible",
-            Settings::Read(map, _) => match map.get("statusLine") {
-                None => "pas de barre",
-                v if our_command(v).is_some() => "barre Baluchon",
-                Some(_) => "une autre barre",
+        let what = match Document::read(&p, "settings.json") {
+            Err(_) => "settings.json illisible",
+            Ok(doc) if !doc.map.contains_key("statusLine") => "pas de barre",
+            Ok(doc) => match Document::before(&p) {
+                Err(_) => "sauvegarde de la barre illisible",
+                Ok(before) if doc.installed(&before) => "barre Baluchon",
+                _ => "une autre barre",
             },
         };
         s.push_str(&format!("{}\t{what}\n", p.name.as_str()));

@@ -60,6 +60,7 @@ fn zsh(root: &str) -> String {
 _baluchon() {{
   local i=$(( CURRENT - 1 )) mots
   local -a liste comptes
+  local n
   if (( i == 1 )); then
     mots='{COMMANDS}'
   elif [[ $words[CURRENT-1] == --avec ]]; then
@@ -71,7 +72,10 @@ _baluchon() {{
   liste=(${{=mots}})
   if (( ${{liste[(Ie){ACCOUNTS}]}} )); then
     comptes=({root}/config/*(N/:t))
-    liste=(${{liste:#{ACCOUNTS}}} ${{comptes:#remote}})
+    liste=(${{liste:#{ACCOUNTS}}})
+    for n in "${{comptes[@]}}"; do
+      [[ $n != *[^a-zA-Z0-9_-]* && ${{n:l}} != remote ]] && liste+=("$n")
+    done
   fi
   compadd -a liste
 }}
@@ -101,9 +105,10 @@ _baluchon() {{
   for m in $mots; do
     if [ "$m" = '{ACCOUNTS}' ]; then
       for d in {root}/config/*/; do
-        [ -d "$d" ] || continue
+        [ -d "$d" ] && [ ! -L "${{d%/}}" ] || continue
         d=${{d%/}}; d=${{d##*/}}
-        [ "$d" = remote ] || liste[${{#liste[@]}}]=$d
+        case "$d" in *[!a-zA-Z0-9_-]*|[rR][eE][mM][oO][tT][eE]) continue ;; esac
+        liste[${{#liste[@]}}]=$d
       done
     else
       liste[${{#liste[@]}}]=$m
@@ -152,7 +157,9 @@ function __baluchon_mots
         if test $m = '{ACCOUNTS}'
             for d in {root}/config/*/
                 set -l n (string replace -r '.*/' '' -- (string trim -r -c / -- $d))
-                test "$n" != remote; and echo $n
+                test -L (string trim -r -c / -- "$d"); and continue
+                string match -qr '^[a-zA-Z0-9_-]+\z' -- "$n"; or continue
+                string match -iq remote -- "$n"; or printf '%s\n' "$n"
             end
         else
             echo $m
@@ -194,7 +201,7 @@ Register-ArgumentCompleter -Native -CommandName {names} -ScriptBlock {{
         if ($m -eq '{ACCOUNTS}') {{
             $racine = -join [char[]]@({root})
             Get-ChildItem -LiteralPath (Join-Path $racine 'config') -Directory -ErrorAction SilentlyContinue |
-                Where-Object {{ $_.Name -notlike '.*' -and $_.Name -ne 'remote' }} |
+                Where-Object {{ -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $_.Name -cmatch '^[a-zA-Z0-9_-]+\z' -and $_.Name -ne 'remote' }} |
                 ForEach-Object {{ $_.Name }}
         }} else {{ $m }}
     }}

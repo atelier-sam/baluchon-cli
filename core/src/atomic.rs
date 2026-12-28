@@ -31,6 +31,25 @@ pub fn dir_syncs() -> usize {
 }
 
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_with_permissions(path, bytes, None)
+}
+
+/// Les sauvegardes doivent conserver le droit d'exécuter un script. Les
+/// autres appelants gardent la création privée habituelle.
+pub(crate) fn write_with_permissions(
+    path: &Path,
+    bytes: &[u8],
+    permissions: Option<fs::Permissions>,
+) -> io::Result<()> {
+    write_checked(path, bytes, permissions, || Ok(()))
+}
+
+pub(crate) fn write_checked(
+    path: &Path,
+    bytes: &[u8],
+    permissions: Option<fs::Permissions>,
+    check: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     let name = path
         .file_name()
@@ -55,8 +74,12 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
         }
         let mut f = opts.open(&tmp)?;
         f.write_all(bytes)?;
+        if let Some(perms) = permissions {
+            f.set_permissions(perms)?;
+        }
         f.sync_all()?;
         drop(f);
+        check()?;
         rename_durable(&tmp, path)
     })();
     if result.is_err() {
@@ -160,6 +183,50 @@ fn windows_replace_write_through(from: &Path, to: &Path) -> io::Result<()> {
         Some(ERROR_ACCESS_DENIED) | Some(ERROR_SHARING_VIOLATION) => fs::rename(from, to),
         _ => Err(err),
     }
+}
+
+#[cfg(windows)]
+pub(crate) fn free_bytes(dir: &Path) -> std::io::Result<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let wide: Vec<u16> = dir
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut avail = 0u64;
+    // SAFETY : `wide` est terminé par un zéro et vit pendant l'appel ; les autres
+    // sorties sont facultatives (pointeurs nuls).
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            wide.as_ptr(),
+            &mut avail,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(avail)
+    }
+}
+
+#[cfg(unix)]
+pub(crate) fn free_bytes(dir: &Path) -> io::Result<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(dir.as_os_str().as_bytes())?;
+    let mut stat = std::mem::MaybeUninit::uninit();
+    // SAFETY : chaîne terminée par zéro, structure initialisée seulement au succès.
+    if unsafe { libc::statvfs(path.as_ptr(), stat.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY : statvfs a réussi. Les largeurs diffèrent selon la cible.
+    let stat = unsafe { stat.assume_init() };
+    fn bytes(blocks: impl Into<u64>, size: impl Into<u64>) -> u64 {
+        blocks.into().saturating_mul(size.into())
+    }
+    Ok(bytes(stat.f_bavail, stat.f_frsize))
 }
 
 #[cfg(test)]

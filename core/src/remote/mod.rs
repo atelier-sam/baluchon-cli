@@ -212,15 +212,12 @@ fn deps<'a>(env: &'a Env, fetch: &'a UreqFetch) -> Deps<'a> {
     }
 }
 
-fn prepare(
-    env: &Env,
-    root: &Root,
-    target: Target,
-    common: &Common,
-    quiet: bool,
-) -> Result<Prepared> {
+fn prepare(env: &Env, root: &Root, a: &LinkArgs, quiet: bool) -> Result<Prepared> {
+    let (target, common, direct) = link(root, a)?;
     let fetch = UreqFetch::new();
-    connect::prepare(env, root, &deps(env, &fetch), target, common, quiet)
+    connect::prepare_routed(env, root, &deps(env, &fetch), target, &common, quiet, |p| {
+        tailscale::route(root, direct.as_deref(), &common, a.forget, p);
+    })
 }
 
 /// Après une connexion : sur un ordinateur marqué « invité » (ou avec `--forget`), les
@@ -256,30 +253,18 @@ fn after_connection(env: &Env, root: &Root, host: &str, forget: bool) {
 }
 
 fn cmd_connect(env: &Env, root: &Root, a: ConnectArgs) -> Result<i32> {
-    let (target, common, direct) = link(root, &a.link)?;
-    let host = target.host.clone();
-    let mut prepared = prepare(env, root, target, &common, false)?;
-    tailscale::route(
-        root,
-        direct.as_deref(),
-        &common,
-        a.link.forget,
-        &mut prepared,
-    );
+    let prepared = prepare(env, root, &a.link, false)?;
     let ran = connect::run_interactive(&prepared, a.session.as_deref());
-    after_connection(env, root, &host, a.link.forget);
+    after_connection(env, root, &prepared.target.host, a.link.forget);
     let code = ran?;
     hint_direct(&prepared, code);
     connect::map_exit(code)
 }
 
 fn cmd_sessions(env: &Env, root: &Root, a: &LinkArgs) -> Result<i32> {
-    let (target, common, direct) = link(root, a)?;
-    let host = target.host.clone();
-    let mut prepared = prepare(env, root, target, &common, true)?;
-    tailscale::route(root, direct.as_deref(), &common, a.forget, &mut prepared);
+    let prepared = prepare(env, root, a, true)?;
     let ran = connect::run_capture(&prepared);
-    after_connection(env, root, &host, a.forget);
+    after_connection(env, root, &prepared.target.host, a.forget);
     let (code, stdout) = ran?;
     hint_direct(&prepared, code);
     match code {

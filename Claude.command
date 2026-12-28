@@ -1035,6 +1035,7 @@ reglages() {
 # Le noyau pose tout ; une barre déjà choisie par la personne demande son accord ici.
 barre() {
   local action="${1:-}" p="${2:-}" oui="" sortie r=""
+  [ "$#" -le 3 ] || { usage; return; }
   if [ "$action" = activer ] && [ "$p" = --oui ]; then p="${3:-}"; oui=1
   elif [ "$action" = activer ] && [ "${3:-}" = --oui ]; then oui=1
   elif [ "$#" -gt 2 ]; then usage; return

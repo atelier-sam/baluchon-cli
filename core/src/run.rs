@@ -287,9 +287,11 @@ pub fn run(env: &Env, deps: &Deps, root: &Root, opts: &RunOpts) -> Result<i32> {
             eprintln!("baluchon-core : renouvellement interrompu non rejoué ({m}) ; les jetons restent dans .ccp-pending.");
         }
     }
+    if guard.exclusive() {
+        crate::settings::recover(&p)?;
+        crate::bar::repair_locked(root, &p);
+    }
     guard.partager()?;
-    // La clé a pu changer d'ordinateur : la barre Baluchon doit désigner le noyau d'ici.
-    crate::bar::repair(root, &p);
 
     sig::install();
     let mut child = match spawn_with_fallback(env, root, &p, opts) {

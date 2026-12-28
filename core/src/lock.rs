@@ -51,6 +51,11 @@ impl SessionGuard {
         }
     }
 
+    /// Un lancement sans verrou sur un volume incompatible n'est pas exclusif.
+    pub(crate) fn exclusive(&self) -> bool {
+        self.file.is_some() && !self.shared
+    }
+
     /// D'autres fenêtres sont ouvertes sur ce profil : rien qui exige l'exclusif (reprise d'un
     /// renouvellement) ne doit se faire sous ce garde.
     pub fn is_shared(&self) -> bool {

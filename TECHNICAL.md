@@ -192,6 +192,18 @@ celui qu'ils remplacent ; si quoi que ce soit a changé, rien n'est écrit.
   (`mysql -pXXX`).
 - Réglages et listes d'extensions sont fusionnés avec ceux du compte d'arrivée ; les chemins des
   extensions sont réécrits vers lui. Refusé si une fenêtre est ouverte sur le compte d'arrivée.
+- La barre Baluchon reste propre au compte. La copie conserve la barre de destination. Les
+  compétences en lien, la corbeille et les fichiers auxiliaires du système sont écartés.
+- L'aperçu distribue les lectures sur huit fils au plus. Les fichiers ordinaires identiques
+  sont comptés dès la comparaison des empreintes. Après une seconde, un terminal reçoit
+  le nombre de fichiers examinés sur le total, sur la sortie d'erreur.
+- Après accord, le noyau prend le verrou exclusif et vérifie l'espace libre. Il prépare les
+  fichiers sur le volume d'arrivée et relit les originaux sauvegardés dans
+  `.baluchon-reglages-avant`. Il écrit ensuite `.baluchon-reglages-journal.json` et compare
+  chaque destination à l'état attendu juste avant le renommage. En cas d'interruption,
+  la copie suivante, une modification de la barre ou le lancement du compte rétablit les
+  fichiers déjà remplacés sous verrou exclusif. Une modification extérieure constatée
+  pendant la restauration suspend celle-ci et conserve le journal et les sauvegardes.
 
 ### La barre sous la conversation
 
@@ -200,10 +212,12 @@ celui qu'ils remplacent ; si quoi que ce soit a changé, rien n'est écrit.
 (Git Bash la lance sous Windows). `render` lit le JSON que Claude lui passe
 ([documentation](https://code.claude.com/docs/en/statusline)) : `rate_limits.five_hour` et
 `seven_day` (abonnements Pro et Max, après la première réponse) ; à défaut le dernier relevé
-`.status.json`, avec son heure. Aucun appel réseau, aucune adresse e-mail, code 0 toujours. La barre
+`.status.json`, avec son heure, pour chaque fenêtre manquante. Aucun appel réseau, aucune adresse e-mail, code 0 toujours. La barre
 précédente est rangée dans `.baluchon-barre-avant.json` et remise par `off` ; un `settings.json`
 illisible ou en lien n'est pas touché. `run` recale le chemin du noyau quand la clé change
-d'ordinateur.
+d'ordinateur. La sauvegarde enregistre la commande exacte. Une sauvegarde illisible bloque
+le retrait. Activation, retrait et réparation contrôlent le contenu lu sous le même verrou
+exclusif que la copie.
 
 ### La touche Tab
 
@@ -404,7 +418,8 @@ les jetons Cloudflare Access (`remote forget-access`), puis supprime le dossier 
   `remote connect` et `remote sessions`, le noyau attend au plus 400 ms la bannière ssh de cette
   adresse ; si elle répond, ssh s'y connecte sans le proxy, avec `HostKeyAlias=<hôte du profil>` et
   `StrictHostKeyChecking=yes` : **la clé d'hôte attendue est la même sur les deux chemins**, et aucune
-  n'est apprise par celui-ci. Sinon, Cloudflare comme avant. Une ligne sur la sortie d'erreur dit le
+  n'est apprise par celui-ci. Le noyau ne prépare `cloudflared` que si le tunnel est retenu.
+  Une ligne sur la sortie d'erreur dit le
   chemin ; sans la clé `tailscale`, ou sur un poste invité, rien ne change et rien n'est dit. Restent
   sur Cloudflare : `--forget`, `remote share`, et `--identity` : **la clé des agents n'est admise que
   depuis `127.0.0.1`** (`from=` posé par `setup-mac`), ce que donne le tunnel et pas Tailscale ; elle
