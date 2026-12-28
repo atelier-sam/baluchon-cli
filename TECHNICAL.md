@@ -169,6 +169,28 @@ répond `action<TAB>demander` avec un code (`copier`, `remplacer`, `remplacer-pe
 script demande et rappelle avec `--accord <code>`, le noyau revérifie. `--yes` vaut pour `copier` et
 `remplacer`, jamais pour une perte.
 
+### Reprendre les réglages d'un compte
+
+`settings copy <de> <vers> [--machine] [--accord code]` (commande `baluchon reglages copier`). Même
+dialogue en deux temps que `resume` : le code résume la liste des fichiers, leur nouveau contenu et
+celui qu'ils remplacent ; si quoi que ce soit a changé, rien n'est écrit.
+
+- **Liste de ce qui est pris**, jamais « tout sauf » : `settings.json`, `CLAUDE.md`,
+  `keybindings.json`, `skills/`, `agents/`, `commands/`, `output-styles/`, `rules/`, `themes/`,
+  `plugins/{installed_plugins.json, known_marketplaces.json, cache/, marketplaces/}`. Aucun lien
+  symbolique n'est suivi à l'origine, aucun n'est traversé en écriture à l'arrivée.
+- **`settings.json` par liste de réglages** (`KEPT`) : un réglage nouveau de Claude reste dans le
+  compte d'origine tant qu'il n'y est pas ajouté. Dans `env` et `headers`, seuls passent un
+  interrupteur, un petit nombre ou le nom d'une variable.
+- **Clés** (`core/src/secrets.rs`) : préfixes connus, clés privées, jetons de webhook, identifiants
+  dans une adresse, valeur annoncée par un nom (`token=`, `--api-key`, `Bearer`), et, dans les
+  réglages seulement, longue suite sans forme. Un champ JSON est retiré, un fichier texte entier est
+  écarté. Fichiers de clés (`.env`, `*.pem`, `credentials.*`…) écartés sur leur nom ; archives, bases
+  et fichiers de plus de 20 Mo écartés faute de pouvoir les relire. **Limite** : un secret écrit en
+  prose, sans forme, passe.
+- Réglages et listes d'extensions sont fusionnés avec ceux du compte d'arrivée ; les chemins des
+  extensions sont réécrits vers lui. Refusé si une fenêtre est ouverte sur le compte d'arrivée.
+
 ## Éditions et couture `Extension`
 
 ### Le contrat « lecture seule » (définition exacte)

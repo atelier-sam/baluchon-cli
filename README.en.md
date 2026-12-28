@@ -60,6 +60,7 @@ and `ccp1`. The last two prefer account `2`.
 | `baluchon dossier <account>` | Link this folder and its sub-folders to an account. `dossier oublier` removes the link, `dossier --liste` lists them all. |
 | `baluchon conversations [--tout] [--json] [--limite N]` | Conversations of this folder, across all accounts (`--tout`: every folder); the 50 latest, or N with `--limite`. |
 | `baluchon reprendre [id] [--avec account] [--oui]` | Resume a conversation (without an id: the latest one of the folder). |
+| `baluchon reglages copier <from> <to> [--oui]` | Copy an account's settings into another one, without any sign-in or key. |
 | `baluchon mode` | Show the current permissions. |
 | `baluchon maj` | Update Baluchon, then Claude stable. |
 | `baluchon diagnostic` | Check accounts against Claude. |
@@ -74,6 +75,13 @@ window of that account closes. Several windows can use the same account at once.
 Resuming a conversation with another account copies it into that account, after you agree; the original
 stays, and the first message costs more. The computer's own account shows up (« cet ordinateur ») only
 on your own machine, and Baluchon never writes to it. Claude itself deletes conversations after 30 days.
+
+`reglages copier` brings over settings, instructions (`CLAUDE.md`), skills, agents, commands and
+plugins. It first shows what changes and what will run under the other account, then asks; the
+previous files are kept in `.baluchon-reglages-avant`. Sign-ins, conversations and keys written in a
+setting are not copied: their names are shown so you can add them again. A password written inside a
+sentence, with no recognisable shape, cannot be detected. On your own machine,
+`baluchon reglages copier ordinateur work` starts from the computer's settings.
 
 ## Permissions
 

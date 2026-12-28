@@ -60,6 +60,7 @@ Tape `baluchon` pour ouvrir le menu. Les mêmes commandes fonctionnent avec `ccp
 | `baluchon dossier <compte>` | Lie ce dossier et ses sous-dossiers à un compte. `dossier oublier` retire le lien, `dossier --liste` les montre tous. |
 | `baluchon conversations [--tout] [--json] [--limite N]` | Les conversations de ce dossier, tous comptes confondus (`--tout` : tous les dossiers) ; les 50 plus récentes, ou N avec `--limite`. |
 | `baluchon reprendre [identifiant] [--avec compte] [--oui]` | Reprend une conversation (sans identifiant : la plus récente du dossier). |
+| `baluchon reglages copier <de> <vers> [--oui]` | Copie les réglages d’un compte dans un autre, sans aucune connexion ni clé. |
 | `baluchon mode` | Affiche les autorisations en vigueur. |
 | `baluchon maj` | Met à jour Baluchon, puis la version stable de Claude. |
 | `baluchon diagnostic` | Vérifie les comptes avec Claude. |
@@ -75,6 +76,13 @@ Reprendre une conversation avec un autre compte la copie dans ce compte, après 
 reste, et le premier message coûte plus cher. Le compte de l’ordinateur apparaît (« cet ordinateur »)
 seulement sur ton propre poste, et Baluchon n’y écrit jamais. Claude efface lui-même ses conversations
 après 30 jours.
+
+`reglages copier` reprend les réglages, les consignes (`CLAUDE.md`), les compétences, les agents, les
+commandes et les extensions. Il montre d’abord ce qui change et ce qui s’exécutera sous l’autre
+compte, puis demande ; l’ancien est gardé dans `.baluchon-reglages-avant`. Les connexions, les
+conversations et les clés écrites dans un réglage ne sont pas copiées : leur nom est affiché, à toi de
+les remettre. Un mot de passe écrit dans une phrase, sans forme reconnaissable, ne peut pas être
+détecté. Chez toi, `baluchon reglages copier ordinateur travail` part des réglages de l’ordinateur.
 
 ## Autorisations
 

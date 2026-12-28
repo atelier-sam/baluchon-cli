@@ -27,6 +27,8 @@ pub mod remote;
 pub mod render;
 pub mod root;
 pub mod run;
+pub mod secrets;
+pub mod settings;
 pub mod status;
 pub mod timefmt;
 pub mod util;

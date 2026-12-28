@@ -785,11 +785,12 @@ inconnue() {
     resume|continue) proche=reprendre ;;
     history|historique|sessions) proche=conversations ;;
     folder) proche=dossier ;;
+    settings|config|reglage|réglages) proche=reglages ;;
   esac
   # Distance d'édition bornée pour ne pas suggérer une commande sans rapport.
   [ -n "$proche" ] || proche="$(MOT="$1" awk 'BEGIN {
     s=tolower(ENVIRON["MOT"]); n=length(s); if(n>15) exit
-    count=split("lancer ici comptes dossier conversations reprendre mode maj diagnostic aide version", mots, " ")
+    count=split("lancer ici comptes dossier conversations reprendre reglages mode maj diagnostic aide version", mots, " ")
     best=3
     for(k=1;k<=count;k++){
       t=mots[k]; m=length(t)
@@ -828,6 +829,9 @@ Baluchon — sans argument, ouvre le menu.
       Celles de ce dossier (ou toutes), les 50 plus récentes sauf --limite.
   baluchon reprendre [ID] [--avec compte] [--oui] [-- arguments de Claude]
       Sans ID : la plus récente du dossier. --oui accepte la copie dans le compte.
+  baluchon reglages copier <de> <vers> [--oui]
+      Réglages, consignes, compétences et extensions, sans aucune connexion ni clé.
+      <de> peut être « ordinateur » chez toi.
   baluchon mode [demander|auto|libre]      Lire ou changer les autorisations
   baluchon maj                            Mettre à jour Baluchon et Claude stable
   baluchon diagnostic                     Vérifier les comptes
@@ -909,6 +913,7 @@ AIDE
       esac
       ccp_core conversations ${opts[@]+"${opts[@]}"} ;;
     reprendre) reprendre "$@" ;;
+    reglages) reglages "$@" ;;
     *) inconnue "$cmd" ;;
   esac
 }
@@ -972,6 +977,43 @@ ouvrir_claude() {
   [ "$rc" != 90 ] || rc=1
   invite_effacer || [ "$rc" != 0 ] || rc=1
   return "$rc"
+}
+
+# ---------- réglages d'un compte à l'autre ----------
+# Le noyau décrit et rend un code, on demande, puis il revérifie et copie (comme « reprendre »).
+reglages() {
+  local oui="" de="" vers="" sortie accord r=""
+  local opts=()
+  [ "${1:-}" = copier ] || { usage; return; }
+  shift
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --oui) oui=1 ;;
+      -*) usage; return ;;
+      *) if [ -z "$de" ]; then de="$1"; elif [ -z "$vers" ]; then vers="$1"; else usage; return; fi ;;
+    esac
+    shift
+  done
+  [ -n "$vers" ] || { usage; return; }
+  compte_connu "$vers" || return 2
+  if [ "$de" = ordinateur ] && ! accounts | grep -xF ordinateur >/dev/null; then
+    poste_demander || return 2
+    compte_local_permis || return 2
+    opts=(--machine)
+  else
+    compte_connu "$de" || return 2
+  fi
+  noyau_recent || return 1
+  sortie="$(ccp_core settings copy "$de" "$vers" ${opts[@]+"${opts[@]}"})" || return
+  [ "$(champ "$sortie" action)" = demander ] || return 0
+  accord="$(champ "$sortie" accord)"
+  if [ -z "$oui" ]; then
+    if [ ! -t 0 ] || [ ! -t 2 ]; then echo "Rien n'a été copié. Ajoute --oui pour accepter." >&2; return 2; fi
+    printf 'Copier ? [o/n] ' >&2
+    read -r r || return 2
+    case "$r" in o|O|oui|Oui|OUI) ;; *) echo "Rien n'a été copié." >&2; return 0 ;; esac
+  fi
+  ccp_core settings copy "$de" "$vers" ${opts[@]+"${opts[@]}"} --accord "$accord" >/dev/null
 }
 
 # ---------- reprendre une conversation ----------
