@@ -288,6 +288,8 @@ pub fn run(env: &Env, deps: &Deps, root: &Root, opts: &RunOpts) -> Result<i32> {
         }
     }
     guard.partager()?;
+    // La clé a pu changer d'ordinateur : la barre Baluchon doit désigner le noyau d'ici.
+    crate::bar::repair(root, &p);
 
     sig::install();
     let mut child = match spawn_with_fallback(env, root, &p, opts) {

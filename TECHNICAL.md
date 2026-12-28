@@ -191,6 +191,18 @@ celui qu'ils remplacent ; si quoi que ce soit a changé, rien n'est écrit.
 - Réglages et listes d'extensions sont fusionnés avec ceux du compte d'arrivée ; les chemins des
   extensions sont réécrits vers lui. Refusé si une fenêtre est ouverte sur le compte d'arrivée.
 
+### La barre sous la conversation
+
+`bar render|on|off|show` (commande `baluchon barre [activer|retirer] [compte]`). `on` écrit
+`statusLine` dans le `settings.json` du compte : `'<noyau>' --root '<racine>' bar render`, sans bash
+(Git Bash la lance sous Windows). `render` lit le JSON que Claude lui passe
+([documentation](https://code.claude.com/docs/en/statusline)) : `rate_limits.five_hour` et
+`seven_day` (abonnements Pro et Max, après la première réponse) ; à défaut le dernier relevé
+`.status.json`, avec son heure. Aucun appel réseau, aucune adresse e-mail, code 0 toujours. La barre
+précédente est rangée dans `.baluchon-barre-avant.json` et remise par `off` ; un `settings.json`
+illisible ou en lien n'est pas touché. `run` recale le chemin du noyau quand la clé change
+d'ordinateur.
+
 ## Éditions et couture `Extension`
 
 ### Le contrat « lecture seule » (définition exacte)

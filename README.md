@@ -61,6 +61,7 @@ Tape `baluchon` pour ouvrir le menu. Les mêmes commandes fonctionnent avec `ccp
 | `baluchon conversations [--tout] [--json] [--limite N]` | Les conversations de ce dossier, tous comptes confondus (`--tout` : tous les dossiers) ; les 50 plus récentes, ou N avec `--limite`. |
 | `baluchon reprendre [identifiant] [--avec compte] [--oui]` | Reprend une conversation (sans identifiant : la plus récente du dossier). |
 | `baluchon reglages copier <de> <vers> [--oui]` | Copie les réglages d’un compte dans un autre, sans aucune connexion ni clé. |
+| `baluchon barre [activer\|retirer] [compte]` | Sous la conversation : le compte et ses quotas sur 5 h et 7 jours. |
 | `baluchon mode` | Affiche les autorisations en vigueur. |
 | `baluchon maj` | Met à jour Baluchon, puis la version stable de Claude. |
 | `baluchon diagnostic` | Vérifie les comptes avec Claude. |
@@ -83,6 +84,10 @@ compte, puis demande ; l’ancien est gardé dans `.baluchon-reglages-avant`. Le
 conversations et les clés écrites dans un réglage ne sont pas copiées : leur nom est affiché, à toi de
 les remettre. Un mot de passe écrit dans une phrase, sans forme reconnaissable, ne peut pas être
 détecté. Chez toi, `baluchon reglages copier ordinateur travail` part des réglages de l’ordinateur.
+
+`baluchon barre activer` affiche sous la conversation de Claude le compte et ses quotas (abonnements
+Pro et Max, après la première réponse ; sinon le dernier relevé de Baluchon, avec son heure). Une
+barre que tu avais déjà n’est remplacée qu’avec ton accord, et `barre retirer` la remet.
 
 ## Autorisations
 

@@ -3,6 +3,7 @@
 
 pub mod api;
 pub mod atomic;
+pub mod bar;
 pub mod cache;
 pub mod claude_cli;
 pub mod cli;

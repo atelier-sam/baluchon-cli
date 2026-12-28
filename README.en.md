@@ -61,6 +61,7 @@ and `ccp1`. The last two prefer account `2`.
 | `baluchon conversations [--tout] [--json] [--limite N]` | Conversations of this folder, across all accounts (`--tout`: every folder); the 50 latest, or N with `--limite`. |
 | `baluchon reprendre [id] [--avec account] [--oui]` | Resume a conversation (without an id: the latest one of the folder). |
 | `baluchon reglages copier <from> <to> [--oui]` | Copy an account's settings into another one, without any sign-in or key. |
+| `baluchon barre [activer\|retirer] [account]` | Under the conversation: the account and its 5-hour and 7-day quotas. |
 | `baluchon mode` | Show the current permissions. |
 | `baluchon maj` | Update Baluchon, then Claude stable. |
 | `baluchon diagnostic` | Check accounts against Claude. |
@@ -82,6 +83,10 @@ previous files are kept in `.baluchon-reglages-avant`. Sign-ins, conversations a
 setting are not copied: their names are shown so you can add them again. A password written inside a
 sentence, with no recognisable shape, cannot be detected. On your own machine,
 `baluchon reglages copier ordinateur work` starts from the computer's settings.
+
+`baluchon barre activer` shows the account and its quotas under Claude's conversation (Pro and Max
+plans, after the first answer; otherwise Baluchon's last reading, with its time). A status line you
+already had is only replaced if you agree, and `barre retirer` puts it back.
 
 ## Permissions
 

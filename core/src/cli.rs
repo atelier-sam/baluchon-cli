@@ -97,6 +97,11 @@ pub enum Cmd {
     Conversations(crate::history::ListArgs),
     /// Prépare la reprise d'une conversation, en la copiant dans un autre compte s'il le faut.
     Resume(crate::history::ResumeArgs),
+    /// La barre sous la conversation : compte et quotas.
+    Bar {
+        #[command(subcommand)]
+        action: crate::bar::BarCmd,
+    },
     /// Les réglages d'un compte, repris dans un autre.
     Settings {
         #[command(subcommand)]
@@ -580,6 +585,7 @@ pub fn dispatch_with(
         Cmd::Conversations(a) => crate::history::list(&env, &root, &a),
         Cmd::Resume(a) => crate::history::resume(&env, &ext, &root, &a),
         Cmd::Settings { action } => crate::settings::run(&env, &root, action),
+        Cmd::Bar { action } => crate::bar::run(&root, action),
         Cmd::Doctor { profile } => cmd_doctor(&env, &ext, &root, profile.as_deref()),
         Cmd::Win { action } => crate::win::run(&env, &root, action),
         Cmd::Remote { action } => crate::remote::run(&env, &root, action),

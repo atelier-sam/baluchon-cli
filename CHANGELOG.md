@@ -8,6 +8,7 @@
 - Le menu propose « Reprendre une conversation ».
 - Copie les réglages, consignes, compétences et extensions d’un compte dans un autre avec `baluchon reglages copier`, sans aucune connexion ni clé.
 - Si ton Mac est déjà sur Tailscale, la connexion à distance peut le joindre directement, avec la même vérification.
+- Affiche sous la conversation le compte et ses quotas avec `baluchon barre activer`.
 
 ## 3.2.0
 

@@ -786,11 +786,12 @@ inconnue() {
     history|historique|sessions) proche=conversations ;;
     folder) proche=dossier ;;
     settings|config|reglage|réglages) proche=reglages ;;
+    statusline|bar) proche=barre ;;
   esac
   # Distance d'édition bornée pour ne pas suggérer une commande sans rapport.
   [ -n "$proche" ] || proche="$(MOT="$1" awk 'BEGIN {
     s=tolower(ENVIRON["MOT"]); n=length(s); if(n>15) exit
-    count=split("lancer ici comptes dossier conversations reprendre reglages mode maj diagnostic aide version", mots, " ")
+    count=split("lancer ici comptes dossier conversations reprendre reglages barre mode maj diagnostic aide version", mots, " ")
     best=3
     for(k=1;k<=count;k++){
       t=mots[k]; m=length(t)
@@ -832,6 +833,8 @@ Baluchon — sans argument, ouvre le menu.
   baluchon reglages copier <de> <vers> [--oui]
       Réglages, consignes, compétences et extensions, sans aucune connexion ni clé.
       <de> peut être « ordinateur » chez toi.
+  baluchon barre [activer|retirer] [compte]
+      Sous la conversation : le compte et ses quotas sur 5 h et 7 jours.
   baluchon mode [demander|auto|libre]      Lire ou changer les autorisations
   baluchon maj                            Mettre à jour Baluchon et Claude stable
   baluchon diagnostic                     Vérifier les comptes
@@ -914,6 +917,7 @@ AIDE
       ccp_core conversations ${opts[@]+"${opts[@]}"} ;;
     reprendre) reprendre "$@" ;;
     reglages) reglages "$@" ;;
+    barre) barre "$@" ;;
     *) inconnue "$cmd" ;;
   esac
 }
@@ -1014,6 +1018,33 @@ reglages() {
     case "$r" in o|O|oui|Oui|OUI) ;; *) echo "Rien n'a été copié." >&2; return 0 ;; esac
   fi
   ccp_core settings copy "$de" "$vers" ${opts[@]+"${opts[@]}"} --accord "$accord" >/dev/null
+}
+
+# ---------- la barre sous la conversation ----------
+# Le noyau pose tout ; une barre déjà choisie par la personne demande son accord ici.
+barre() {
+  local action="${1:-}" p="${2:-}" oui="" sortie r=""
+  if [ "$action" = activer ] && [ "$p" = --oui ]; then p="${3:-}"; oui=1
+  elif [ "$action" = activer ] && [ "${3:-}" = --oui ]; then oui=1
+  elif [ "$#" -gt 2 ]; then usage; return
+  fi
+  case "$action" in ""|activer|retirer) ;; *) usage; return ;; esac
+  [ -z "$p" ] || compte_connu "$p" || return 2
+  noyau_recent || return 1
+  case "$action" in
+    "") ccp_core bar show ;;
+    retirer) ccp_core bar off ${p:+"$p"} ;;
+    activer)
+      sortie="$(ccp_core bar on ${p:+"$p"})" || return
+      [ "$(champ "$sortie" action)" = demander ] || return 0
+      if [ -z "$oui" ]; then
+        if [ ! -t 0 ] || [ ! -t 2 ]; then echo "Barre gardée. Ajoute --oui pour la remplacer." >&2; return 2; fi
+        printf 'La remplacer ? « baluchon barre retirer » la remettra. [o/n] ' >&2
+        read -r r || return 2
+        case "$r" in o|O|oui|Oui|OUI) ;; *) echo "Barre gardée." >&2; return 0 ;; esac
+      fi
+      ccp_core bar on ${p:+"$p"} --replace >/dev/null ;;
+  esac
 }
 
 # ---------- reprendre une conversation ----------
