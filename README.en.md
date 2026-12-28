@@ -64,6 +64,8 @@ and `ccp1`. The last two prefer account `2`.
 Use `--` after `lancer` or `ici` to pass arguments to Claude, for example
 `baluchon lancer work -- -p "Summarize this folder"`. The launcher returns Claude’s exit code.
 
+On someone else’s computer, `lancer` deletes the connection of the account it used as soon as Claude closes.
+
 ## Permissions
 
 Choose **Autorisations** in the menu or run one of these commands.
