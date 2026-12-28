@@ -184,10 +184,12 @@ celui qu'ils remplacent ; si quoi que ce soit a changé, rien n'est écrit.
   interrupteur, un petit nombre ou le nom d'une variable.
 - **Clés** (`core/src/secrets.rs`) : préfixes connus, clés privées, jetons de webhook, identifiants
   dans une adresse, valeur annoncée par un nom (`token=`, `--api-key`, `Bearer`), et, dans les
-  réglages seulement, longue suite sans forme. Un champ JSON est retiré, un fichier texte entier est
+  réglages seulement, longue suite sans forme, mot de passe sans chiffre (`--password=`,
+  `SMTP_PASS=`, `sshpass -p`). Un champ JSON est retiré, un fichier texte entier est
   écarté. Fichiers de clés (`.env`, `*.pem`, `credentials.*`…) écartés sur leur nom ; archives, bases
-  et fichiers de plus de 20 Mo écartés faute de pouvoir les relire. **Limite** : un secret écrit en
-  prose, sans forme, passe.
+  et fichiers de plus de 20 Mo écartés faute de pouvoir les relire. **Limite** : passent un secret
+  écrit en prose, sans forme, et un mot de passe collé à une option qu'aucun nom n'annonce
+  (`mysql -pXXX`).
 - Réglages et listes d'extensions sont fusionnés avec ceux du compte d'arrivée ; les chemins des
   extensions sont réécrits vers lui. Refusé si une fenêtre est ouverte sur le compte d'arrivée.
 
