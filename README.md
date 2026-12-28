@@ -53,9 +53,13 @@ Tape `baluchon` pour ouvrir le menu. Les mêmes commandes fonctionnent avec `ccp
 
 | Commande | Effet |
 |---|---|
-| `baluchon lancer [compte]` | Ouvre ce compte, sinon le recommandé, puis à défaut le compte actif. |
+| `baluchon lancer [compte]` | Ouvre ce compte. Sans compte : celui du dossier, sinon le recommandé, sinon le compte par défaut, et dit lequel. |
 | `baluchon ici` | Utilise la session Claude de cet ordinateur. Confirme d’abord dans le menu que le poste est à toi. |
 | `baluchon comptes [--json]` | Affiche le statut, le forfait et les quotas. |
+| `baluchon dossier` | Dit le compte du dossier courant et d’où il vient. |
+| `baluchon dossier <compte>` | Lie ce dossier et ses sous-dossiers à un compte. `dossier oublier` retire le lien, `dossier --liste` les montre tous. |
+| `baluchon conversations [--tout] [--json]` | Les conversations de ce dossier, tous comptes confondus (`--tout` : tous les dossiers). |
+| `baluchon reprendre [identifiant] [--avec compte] [--oui]` | Reprend une conversation (sans identifiant : la plus récente du dossier). |
 | `baluchon mode` | Affiche les autorisations en vigueur. |
 | `baluchon maj` | Met à jour Baluchon, puis la version stable de Claude. |
 | `baluchon diagnostic` | Vérifie les comptes avec Claude. |
@@ -64,7 +68,13 @@ Tape `baluchon` pour ouvrir le menu. Les mêmes commandes fonctionnent avec `ccp
 Après `lancer` ou `ici`, sépare les arguments de Claude avec `--`, par exemple
 `baluchon lancer travail -- -p "Résume ce dossier"`. La commande rend le code de sortie de Claude.
 
-Sur l’ordinateur de quelqu’un d’autre, `lancer` efface la connexion du compte utilisé dès que Claude se ferme.
+Sur l’ordinateur de quelqu’un d’autre, `lancer` efface la connexion du compte utilisé dès que la
+dernière fenêtre de ce compte se ferme. Plusieurs fenêtres peuvent utiliser le même compte en même temps.
+
+Reprendre une conversation avec un autre compte la copie dans ce compte, après ton accord ; l’original
+reste, et le premier message coûte plus cher. Le compte de l’ordinateur apparaît (« cet ordinateur »)
+seulement sur ton propre poste, et Baluchon n’y écrit jamais. Claude efface lui-même ses conversations
+après 30 jours.
 
 ## Autorisations
 
@@ -116,8 +126,10 @@ réinstalle, ou crée le marqueur toi-même (le message de refus donne la comman
   et les reconnecte proprement dans Baluchon (une connexion navigateur par compte ;
   on ne copie jamais d'identifiants, une copie se fait révoquer). L'email connecté est
   vérifié.
-- **Lancer le compte recommandé** (marge restante × forfait) ou un autre ; un compte
-  déjà ouvert ailleurs n'est pas relancé.
+- **Lancer le compte recommandé** (marge restante × forfait) ou un autre, même s'il est
+  déjà ouvert dans une autre fenêtre.
+- **Reprendre une conversation** : les dix dernières, tous dossiers, et Claude s'ouvre dans
+  le bon dossier.
 - **Outils** — Windows : logiciels à cocher (winget, silencieux), avec des packs pour
   démarrer (« Essentiels d'un PC neuf », la suite ArtCraft…) qui pré-cochent la liste, Microsoft Office au
   choix (365, LTSC 2024/2021, Famille…) en français, sans clé (« non activé ») ; partager

@@ -9,7 +9,9 @@
 #  dégradé : liste des comptes + lancement direct.
 # ============================================================
 set -uo pipefail
-BALUCHON_VERSION=3.2.0
+BALUCHON_VERSION=3.3.0
+# Désigne CETTE fenêtre auprès du noyau, qui compte celles ouvertes sur un compte (voir lock.rs).
+export BALUCHON_FENETRE=$$
 # Un mot à l'écran avant les vérifications (claude.cmd l'a déjà dit sous Windows).
 [ "$#" -gt 0 ] || [ -n "${CC_OUVERTURE_DITE:-}" ] || printf '\n  Ouverture du menu, un instant…\n'
 unset CC_OUVERTURE_DITE
@@ -579,16 +581,17 @@ quit_wizard() {
   clear 2>/dev/null || true
   trap - EXIT HUP TERM
   if [ "$(host_trust)" = guest ]; then
-    local prc=0; cc_purge_sessions || prc=$?
+    local prc=0; cc_purge_sessions --derniere --fenetre "$$" || prc=$?
     if [ "$prc" = 2 ]; then
       # Une session Claude encore ouverte peut réécrire ses identifiants : on
       # laisse la fermer, puis on efface une 2e fois avant de rien promettre.
       bad "Une session Claude est encore ouverte sur cet ordinateur : ferme-la (sinon elle peut réenregistrer ta connexion)."
       gum confirm "C'est fermé ? On efface à nouveau." --affirmative "Effacer" --negative "Plus tard" --selected.background "$ORANGE" \
-        && { prc=0; cc_purge_sessions || prc=$?; }
+        && { prc=0; cc_purge_sessions --derniere --fenetre "$$" || prc=$?; }
     fi
     case "$prc" in
       0) note "Connexions Claude effacées de cet ordinateur (il faudra te reconnecter la prochaine fois)." ;;
+      4) bad "Un compte est encore ouvert dans une autre fenêtre : sa connexion sera effacée quand tu la fermeras. Les autres le sont déjà." ;;
       2) bad "Effacement fait, mais une session Claude restait ouverte : ferme-la et relance baluchon → Quitter pour garantir l'effacement." ;;
       3) bad "Les fichiers de connexion sont effacés, mais le Trousseau a refusé de supprimer des sessions (verrouillé ?) : déverrouille-le, ouvre « Trousseau d'accès » et supprime les items « Claude Code-credentials-… » de Baluchon avant de partir." ;;
       *) bad "Effacement INCOMPLET des connexions : supprime à la main le dossier $ROOT/config avant de partir." ;;
@@ -600,6 +603,7 @@ quit_wizard() {
   if [ "$cmd" != baluchon ] && [ -n "$(cc_path_restes)" ]; then cmd="baluchon   (dans une nouvelle fenêtre du Terminal)"; fi
   note "Pour rouvrir ce menu, tape :  $cmd"
   printf '\n'
+  unset BALUCHON_FENETRE
   # Ouvert depuis le lien d'installation (BALUCHON_DEPUIS_LIEN=1, posé par cc_open_menu), le menu est un
   # ENFANT de l'installeur : on rend la main à qui l'a lancé, qui finit son travail (messages, nettoyage).
   # Remplacé par un shell, il le coincerait dans un shell de connexion imbriqué.
@@ -614,6 +618,7 @@ can_leave() {
   cc_est_installation "$ROOT" && [ -f "$ROOT/uninstall.sh" ] && [ ! -L "$ROOT/uninstall.sh" ]
 }
 LEAVE_LABEL="🚪  Partir : tout effacer et désinstaller"
+REPRENDRE_LABEL="⏪  Reprendre une conversation…"
 do_partir() {
   clear 2>/dev/null || true
   can_leave || { bad "Le désinstalleur de ce dossier est absent : rien n'a été effacé."; sleep 3; return 0; }
@@ -670,19 +675,30 @@ do_partir() {
 # reçoivent pas ces pièges (bash les réinitialise).
 # Vide : tous les comptes (le menu). Une commande directe n'efface que le sien, sinon elle couperait une autre fenêtre.
 INVITE_COMPTE=""
+# Plusieurs fenêtres peuvent tenir le même compte : la connexion part avec la DERNIÈRE (--derniere).
 guest_purge_on_close() {
   trap - EXIT HUP TERM
-  cc_purge_sessions "$INVITE_COMPTE" >/dev/null 2>&1 || true
+  cc_purge_sessions "$INVITE_COMPTE" --derniere --fenetre "$$" >/dev/null 2>&1 || true
 }
 # Filet pour ce que les pièges ne voient pas (SIGKILL, fenêtre tuée par
 # l'OS) : un guetteur détaché, sourd à SIGHUP, efface dès que le wizard n'existe
 # plus. Après « Quitter », le wizard devient le shell (exec, même pid) : le
 # guetteur efface alors à la fermeture de ce shell — sans effet si déjà vide.
+# Tant qu'une fenêtre reste (autre, ou Claude orphelin de la nôtre : on ne s'exclut pas), code 4 :
+# il repasse, et ne s'arrête que la connexion effacée, la clé retirée ou le poste déclaré « à moi ».
 guest_watchdog() {
   local wpid=$$
   ( trap '' HUP INT TERM
     while kill -0 "$wpid" 2>/dev/null; do sleep 2; done
-    cc_purge_sessions "$INVITE_COMPTE" ) </dev/null >/dev/null 2>&1 &
+    essais=0
+    while [ -d "$ROOT/config" ] && [ "$(host_trust)" = guest ]; do
+      rc=0; cc_purge_sessions "$INVITE_COMPTE" --derniere || rc=$?
+      case "$rc" in
+        4) sleep 3 ;;
+        2) essais=$((essais+1)); [ "$essais" -lt 5 ] || break; sleep 3 ;;
+        *) break ;;
+      esac
+    done ) </dev/null >/dev/null 2>&1 &
   INVITE_GUET=$!
 }
 invite_armer() {
@@ -701,7 +717,13 @@ invite_desarmer() {
 invite_effacer() {
   local rc=0
   [ "$(host_trust)" = guest ] || return 0
-  cc_purge_sessions "$INVITE_COMPTE" >/dev/null || rc=$?
+  cc_purge_sessions "$INVITE_COMPTE" --derniere --fenetre "$$" >/dev/null || rc=$?
+  if [ "$rc" = 4 ]; then
+    # Le guetteur RESTE : si l'autre fenêtre est tuée sans pouvoir effacer, il le fera.
+    trap - EXIT HUP TERM
+    echo "Le compte « $INVITE_COMPTE » est encore ouvert dans une autre fenêtre : sa connexion sera effacée à la fermeture de la dernière." >&2
+    return 0
+  fi
   invite_desarmer
   case "$rc" in
     0) echo "Connexion du compte « $INVITE_COMPTE » effacée de cet ordinateur." >&2 ;;
@@ -746,11 +768,14 @@ inconnue() {
     update|upgrade) proche=maj ;;
     doctor) proche=diagnostic ;;
     help) proche=aide ;;
+    resume|continue) proche=reprendre ;;
+    history|historique|sessions) proche=conversations ;;
+    folder) proche=dossier ;;
   esac
   # Distance d'édition bornée pour ne pas suggérer une commande sans rapport.
   [ -n "$proche" ] || proche="$(MOT="$1" awk 'BEGIN {
-    s=tolower(ENVIRON["MOT"]); n=length(s); if(n>12) exit
-    count=split("lancer ici comptes mode maj diagnostic aide version", mots, " ")
+    s=tolower(ENVIRON["MOT"]); n=length(s); if(n>15) exit
+    count=split("lancer ici comptes dossier conversations reprendre mode maj diagnostic aide version", mots, " ")
     best=3
     for(k=1;k<=count;k++){
       t=mots[k]; m=length(t)
@@ -780,8 +805,14 @@ commande() {
       cat <<'AIDE'
 Baluchon — sans argument, ouvre le menu.
   baluchon lancer [compte] [-- arguments de Claude]
+      Sans compte : celui du dossier, sinon le recommandé, sinon le compte par défaut.
   baluchon ici [-- arguments de Claude]    Compte de cet ordinateur
   baluchon comptes [--json]               Statut, forfait et quotas
+  baluchon dossier                        Le compte de ce dossier
+  baluchon dossier <compte> | oublier | --liste
+  baluchon conversations [--tout] [--json]  Celles de ce dossier (ou toutes)
+  baluchon reprendre [ID] [--avec compte] [--oui] [-- arguments de Claude]
+      Sans ID : la plus récente du dossier. --oui accepte la copie dans le compte.
   baluchon mode [demander|auto|libre]      Lire ou changer les autorisations
   baluchon maj                            Mettre à jour Baluchon et Claude stable
   baluchon diagnostic                     Vérifier les comptes
@@ -825,32 +856,174 @@ AIDE
         poste_demander || return 2
         cc_ensure_core >/dev/null 2>&1 || true
         if [ -z "$p" ]; then
-          p="${CC_PROFILE:-}"
-          [ -n "$p" ] || p="$(ccp_core accounts best 2>/dev/null | tr -d '\r\n')"
-          [ -n "$p" ] || p="$(cc_active_profile)"
-          # Un seul compte : c'est lui, même s'il ne s'appelle pas « 1 ».
-          if [ -z "${CC_PROFILE:-}" ] && [ "$(accounts | wc -l | tr -d ' ')" = 1 ]; then p="$(accounts)"; fi
+          compte_sans_nom
+          p="$COMPTE_CHOISI"
           compte_connu "$p" || return 2
         fi
       fi
-      cc_ensure_binary
-      # Ctrl+C appartient à Claude ; ce script doit lui survivre pour effacer chez un invité.
-      trap '' INT
-      INVITE_COMPTE="$p"
-      invite_armer
-      local rc=0
-      launch "$cmd" "$p" "$@" || rc=$?
-      if [ "$rc" = 5 ]; then
-        # L'autre fenêtre fera son propre effacement : le faire ici couperait la session en cours.
-        echo "Ce compte est déjà ouvert dans une autre fenêtre." >&2
-        [ "$(host_trust)" != guest ] || invite_desarmer
-        return 5
-      fi
-      [ "$rc" != 90 ] || rc=1
-      invite_effacer || [ "$rc" != 0 ] || rc=1
-      return "$rc" ;;
+      ouvrir_claude "$cmd" "$p" "$@" ;;
+    dossier)
+      [ "$#" -le 1 ] || { usage; return; }
+      case "${1:-}" in --liste|oublier|"") ;; -*) usage; return ;; *) compte_connu "$1" || return 2 ;; esac
+      cc_ensure_core >/dev/null || { cc_warn "Noyau Baluchon indisponible."; return 1; }
+      case "${1:-}" in
+        "") ccp_core folder show ;;
+        --liste) ccp_core folder list ;;
+        oublier) ccp_core folder forget ;;
+        *) ccp_core folder set "$1" ;;
+      esac ;;
+    conversations)
+      local opts=()
+      while [ "$#" -gt 0 ]; do
+        case "$1" in --tout) opts+=(--all) ;; --json) opts+=(--json) ;; *) usage; return ;; esac
+        shift
+      done
+      cc_ensure_core >/dev/null || { cc_warn "Noyau Baluchon indisponible."; return 1; }
+      # Le compte de l'ordinateur : seulement s'il a été déclaré à la personne.
+      case "$(host_trust)" in
+        trusted) opts+=(--machine) ;;
+        guest) ;;
+        *) echo "Les conversations de cet ordinateur apparaîtront quand tu auras dit, dans le menu Baluchon, qu'il est à toi." >&2 ;;
+      esac
+      ccp_core conversations ${opts[@]+"${opts[@]}"} ;;
+    reprendre) reprendre "$@" ;;
     *) inconnue "$cmd" ;;
   esac
+}
+
+# Le compte d'un « lancer » sans nom. Le noyau tranche (CC_PROFILE, dossier, recommandé, défaut) et
+# dit en une ligne lequel et pourquoi.
+COMPTE_CHOISI=""
+compte_sans_nom() {
+  local choix=""
+  if [ -n "${CORE:-}" ] && choix="$(ccp_core folder pick 2>/dev/null)"; then
+    printf '%s\n' "$choix" | sed 1d | tr -d '\r' >&2
+    COMPTE_CHOISI="$(printf '%s\n' "$choix" | head -n 1 | tr -d '\r')"
+    [ -z "$COMPTE_CHOISI" ] || return 0
+  fi
+  # Sans noyau (ou noyau plus ancien) : les dossiers liés ne sont pas lus.
+  COMPTE_CHOISI="${CC_PROFILE:-}"
+  [ -n "$COMPTE_CHOISI" ] || COMPTE_CHOISI="$(cc_active_profile)"
+  if [ -z "${CC_PROFILE:-}" ] && [ "$(accounts | wc -l | tr -d ' ')" = 1 ]; then COMPTE_CHOISI="$(accounts)"; fi
+  echo "Compte « $COMPTE_CHOISI » (noyau indisponible : les dossiers liés ne sont pas lus)." >&2
+}
+
+# Le chemin commun des commandes qui ouvrent Claude, effacement chez un invité compris.
+ouvrir_claude() {
+  local cmd="$1" p="$2" rc=0
+  shift 2
+  cc_ensure_binary
+  # Ctrl+C appartient à Claude ; ce script doit lui survivre pour effacer chez un invité.
+  trap '' INT
+  INVITE_COMPTE="$p"
+  invite_armer
+  launch "$cmd" "$p" "$@" || rc=$?
+  # 5 : refus du noyau, ou Claude lui-même. invite_effacer convient aux deux : il garde un compte
+  # ouvert ailleurs et efface sinon.
+  [ "$rc" != 5 ] || echo "Ce compte est déjà ouvert dans une autre fenêtre." >&2
+  [ "$rc" != 90 ] || rc=1
+  invite_effacer || [ "$rc" != 0 ] || rc=1
+  return "$rc"
+}
+
+# ---------- reprendre une conversation ----------
+champ() { printf '%s\n' "$1" | awk -v k="$2" 'index($0, k "\t")==1 { sub(/^[^\t]*\t/, ""); sub(/\r$/, ""); print; exit }'; }
+reprise_question() {
+  case "$1" in
+    copier) echo "Copier la conversation dans le compte « $2 » ?" ;;
+    remplacer) echo "Remplacer la copie de « $2 » par la plus récente ? Non = reprendre la sienne." ;;
+    remplacer-perte) echo "Remplacer la copie de « $2 » et perdre ses échanges ? Non = reprendre la sienne." ;;
+    *) echo "Écraser le fichier incomplet du compte « $2 » ?" ;;
+  esac
+}
+# Rendent 0 = oui, 1 = non, 2 = personne pour répondre, 3 = annulé.
+reprise_au_clavier() {
+  local r=""
+  if [ ! -t 0 ] || [ ! -t 2 ]; then return 2; fi
+  printf '%s [o/n] ' "$(reprise_question "$1" "$2")" >&2
+  read -r r || return 3
+  case "$r" in o|O|oui|Oui|OUI) return 0 ;; n|N|non|Non|NON) return 1 ;; *) return 3 ;; esac
+}
+reprise_au_menu() {
+  local rc=0
+  gum confirm "$(reprise_question "$1" "$2")" --default=false --affirmative "Oui" --negative "Non" --selected.background "$ORANGE" || rc=$?
+  case "$rc" in 0|1) return "$rc" ;; *) return 3 ;; esac
+}
+# Une copie se fait en deux temps : le noyau la décrit et donne un code, « $1 » pose la question, puis le
+# noyau revérifie et copie. Les autres arguments vont à « resume ». Pose REPRISE_COMPTE, _ID, _DOSSIER.
+REPRISE_COMPTE=""; REPRISE_ID=""; REPRISE_DOSSIER=""
+reprise_preparer() {
+  local demander="$1" sortie accord r=0
+  shift
+  sortie="$(ccp_core resume "$@")" || return
+  if [ "$(champ "$sortie" action)" = demander ]; then
+    accord="$(champ "$sortie" accord)"
+    "$demander" "$accord" "$(champ "$sortie" compte)" || r=$?
+    case "$r:$accord" in
+      0:*) sortie="$(ccp_core resume "$@" --accord "$accord")" || return
+           [ "$(champ "$sortie" action)" = lancer ] || { echo "La conversation a changé entre-temps : recommence." >&2; return 1; } ;;
+      1:remplacer|1:remplacer-perte) ;; # le compte garde sa version, et c'est elle qu'on reprend
+      2:copier|2:remplacer) echo "Sans terminal pour répondre, rien n'est copié. Relance avec --oui pour accepter." >&2; return 2 ;;
+      2:*) echo "Sans terminal pour répondre, rien n'est touché." >&2; return 2 ;;
+      *) echo "Rien n'a été copié." >&2; return 1 ;;
+    esac
+  fi
+  REPRISE_COMPTE="$(champ "$sortie" compte)"
+  REPRISE_ID="$(champ "$sortie" id)"
+  REPRISE_DOSSIER="$(champ "$sortie" dossier)"
+  [ -n "$REPRISE_COMPTE" ] && [ -n "$REPRISE_ID" ] && [ -n "$REPRISE_DOSSIER" ]
+}
+reprendre() {
+  local id="" compte="" oui="" args=() opts=()
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --avec) [ "$#" -ge 2 ] || { usage; return; }; compte="$2"; shift ;;
+      --oui) oui=1 ;;
+      --) shift; [ "$#" = 0 ] || args=("$@"); break ;;
+      -*) usage; return ;;
+      *) [ -z "$id" ] || { usage; return; }; id="$1" ;;
+    esac
+    shift
+  done
+  [ -z "$compte" ] || compte_connu "$compte" || return 2
+  poste_demander || return 2
+  cc_ensure_core >/dev/null 2>&1 || { cc_warn "Noyau Baluchon indisponible."; return 1; }
+  [ -z "$id" ] || opts+=("$id")
+  [ -z "$compte" ] || opts+=(--with "$compte")
+  [ -z "$oui" ] || opts+=(--yes)
+  [ "$(host_trust)" != trusted ] || opts+=(--machine)
+  reprise_preparer reprise_au_clavier ${opts[@]+"${opts[@]}"} || return
+  compte_connu "$REPRISE_COMPTE" || return 2
+  cd "$REPRISE_DOSSIER" || { cc_warn "Impossible d'entrer dans le dossier de la conversation."; return 1; }
+  ouvrir_claude lancer "$REPRISE_COMPTE" --resume "$REPRISE_ID" ${args[@]+"${args[@]}"}
+}
+# Les dix dernières, tous dossiers.
+menu_reprendre() {
+  local lignes choix ligne opts=(--menu) ids=() libelles=() i
+  clear 2>/dev/null || true
+  [ "$(host_trust)" != trusted ] || opts+=(--machine)
+  lignes="$(ccp_core conversations "${opts[@]}" 2>/dev/null | tr -d '\r')"
+  while IFS=$'\t' read -r i ligne; do
+    [ -n "$ligne" ] || continue
+    ids+=("$i"); libelles+=("$ligne")
+  done <<< "$lignes"
+  [ "${#ids[@]}" -gt 0 ] || { note "Aucune conversation à reprendre."; sleep 2; return 0; }
+  choix="$(gum choose --header "Reprendre quelle conversation ?" --cursor "❯ " --cursor.foreground "$ORANGE" "${libelles[@]}" "←  Retour")" || return 0
+  for i in "${!libelles[@]}"; do
+    [ "${libelles[$i]}" = "$choix" ] || continue
+    opts=("${ids[$i]}")
+    [ "$(host_trust)" != trusted ] || opts+=(--machine)
+    reprise_preparer reprise_au_menu "${opts[@]}" || { attendre_entree 4; return 0; }
+    cc_saisie_muette
+    gum style --foreground "$ORANGE" --bold --margin "1 0 1 3" "▶  Compte « $REPRISE_COMPTE » — autorisations : $(mode_lire) — reprise…"
+    cc_vider_saisie
+    ( cd "$REPRISE_DOSSIER" && launch profil "$REPRISE_COMPTE" --resume "$REPRISE_ID" )
+    case "$?" in
+      5) bad "Ce compte est déjà ouvert dans une autre fenêtre."; sleep 2 ;;
+      90) attendre_entree 3 ;;
+    esac
+    return 0
+  done
 }
 # Sous pipefail, grep -q fermerait le tube avant le dernier compte (SIGPIPE).
 compte_connu() {
@@ -889,6 +1062,8 @@ if [ ! -f "$GUMBIN" ]; then
   cc_log "menu sans interface gum : Claude lancé directement à la demande ($(cc_gum_raison))"
   cc_ensure_binary; cc_ensure_core >/dev/null 2>&1 || true
   if mode_absent && [ "$(mode_lire)" = demander ]; then mode_ecrire demander || exit 1; fi
+  # Chez un invité, cette fenêtre efface aussi en sortant : une autre a pu lui laisser le compte.
+  invite_armer
   launch profil "$(cc_active_profile)"
   exit $?
 fi
@@ -942,7 +1117,9 @@ while true; do
        && { [ -z "$best" ] || [ "$best" != "$active" ]; }; then
       items+=("▶  Lancer le compte par défaut ($active)")
     fi
-    items+=("↪  Lancer un autre compte" "👤  Comptes…" "🧰  Outils…" "🔄  Actualiser les statuts" "⬆  Mettre à jour…" "🗑  Tout déconnecter")
+    items+=("↪  Lancer un autre compte")
+    [ -z "${CORE:-}" ] || items+=("$REPRENDRE_LABEL")
+    items+=("👤  Comptes…" "🧰  Outils…" "🔄  Actualiser les statuts" "⬆  Mettre à jour…" "🗑  Tout déconnecter")
   fi
   items+=("Autorisations : $(mode_lire)")
   [ "$leave_bottom" = 1 ] && items+=("$LEAVE_LABEL")
@@ -954,6 +1131,7 @@ while true; do
   case "$choice" in
     "Ouvrir Claude avec le compte de cet ordinateur "*) menu_launch "$adresse" ici ;;
     "Autorisations : "*) mode_choisir ;;
+    "$REPRENDRE_LABEL") menu_reprendre ;;
     *recommandé*)  menu_launch "$best" ;;
     *"par défaut"*) menu_launch "$active" ;;
     "↪"*)  sel="$(choose_account "Quel compte lancer ?")" && [ -n "$sel" ] && menu_launch "$sel" ;;

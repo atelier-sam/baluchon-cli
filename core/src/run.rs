@@ -1,9 +1,11 @@
 //! `run` : lance Claude sur un profil et en garde la responsabilité.
 //!
-//! - verrou de session exclusif pendant TOUTE la vie de Claude (code 5 si le
-//!   profil est déjà ouvert ailleurs) : un renouvellement de jeton ne peut pas
-//!   se produire sous une session, ni l'inverse ;
-//! - journal de renouvellement éventuel rejoué avant le lancement ;
+//! - verrou de session PARTAGÉ pendant TOUTE la vie de Claude (plusieurs fenêtres
+//!   sur le même compte ; code 5 face à la fenêtre d'un noyau d'avant 3.3.0) : un
+//!   renouvellement de jeton, qui veut l'exclusif, ne peut pas se produire sous une
+//!   session, ni l'inverse ;
+//! - journal de renouvellement éventuel rejoué avant le lancement, par la première
+//!   fenêtre seulement (sous l'exclusif) ;
 //! - environnement : `CLAUDE_CONFIG_DIR`, `DISABLE_AUTOUPDATER=1`, et
 //!   `CLAUDE_CODE_OAUTH_TOKEN` SEULEMENT pour un profil qui n'a qu'un `oauth.token` ;
 //! - Ctrl+C : le wizard bash ignore SIGINT (`trap '' INT`) et un SIGINT ignoré
@@ -64,6 +66,9 @@ fn build_command(env: &Env, p: &ProfileDir, exe: &Path, args: &[OsString]) -> Co
         c.env_remove("BALUCHON_ARGS_INTACTS")
             .env_remove("MSYS2_ARG_CONV_EXCL");
     }
+    // Identifiant de la fenêtre du script : un Claude qui relancerait Baluchon ne doit pas
+    // se faire passer pour elle.
+    c.env_remove("BALUCHON_FENETRE");
     match token_for_child(env, p) {
         Some(t) => {
             c.env("CLAUDE_CODE_OAUTH_TOKEN", t.expose_secret());
@@ -269,16 +274,20 @@ pub fn run(env: &Env, deps: &Deps, root: &Root, opts: &RunOpts) -> Result<i32> {
     std::fs::create_dir_all(&p.dir)
         .map_err(|e| CcpError::Internal(format!("dossier du profil impossible à créer : {e}")))?;
 
-    let guard = lock::acquire_for_run(&p)?;
+    let mut guard = lock::acquire_for_run(&p)?;
     // Un renouvellement interrompu avant nous (processus tué entre la réponse du
     // serveur et l'écriture) est rejoué MAINTENANT : Claude lirait sinon un
-    // refresh token déjà tourné.
-    if let Recovery::Failed(m) = deps
-        .ext
-        .recover(&Session::for_recovery(deps, &p, Some(&guard)))
-    {
-        eprintln!("baluchon-core : renouvellement interrompu non rejoué ({m}) ; les jetons restent dans .ccp-pending.");
+    // refresh token déjà tourné. Jamais sous un verrou partagé : une autre fenêtre
+    // se sert du magasin qu'on réécrirait.
+    if !guard.is_shared() {
+        if let Recovery::Failed(m) =
+            deps.ext
+                .recover(&Session::for_recovery(deps, &p, Some(&guard)))
+        {
+            eprintln!("baluchon-core : renouvellement interrompu non rejoué ({m}) ; les jetons restent dans .ccp-pending.");
+        }
     }
+    guard.partager()?;
 
     sig::install();
     let mut child = match spawn_with_fallback(env, root, &p, opts) {

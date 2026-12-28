@@ -505,7 +505,7 @@ fn run_gives_the_long_lived_token_only_to_token_only_profiles() {
 
 #[cfg(unix)]
 #[test]
-fn a_second_run_on_an_open_profile_exits_5() {
+fn a_second_window_opens_on_the_same_profile() {
     let sb = Sandbox::new();
     sb.put_file_login("1", &creds_json("AT", "RT", now_ms() + 3_600_000, 0));
     let started = sb.home.join("demarre");
@@ -513,7 +513,8 @@ fn a_second_run_on_an_open_profile_exits_5() {
     let claude = fake_claude(
         &sb,
         &format!(
-            "touch '{}'\nwhile [ ! -e '{}' ]; do sleep 0.05; done\nexit 0\n",
+            "[ -e '{}' ] && exit 0\ntouch '{}'\nwhile [ ! -e '{}' ]; do sleep 0.05; done\nexit 0\n",
+            started.display(),
             started.display(),
             release.display()
         ),
@@ -532,8 +533,7 @@ fn a_second_run_on_an_open_profile_exits_5() {
         Some(&fake),
         &["run", "1", "--claude", claude.to_str().unwrap()],
     );
-    assert_eq!(code(&second), 5, "{}", stderr(&second));
-    assert!(stderr(&second).contains("déjà ouvert"));
+    assert_eq!(code(&second), 0, "{}", stderr(&second));
 
     // pendant la session : un renouvellement ne peut pas se faire (verrou tenu)
     let st = sb.status_json(&fake, &["--refresh"]);

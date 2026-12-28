@@ -157,6 +157,10 @@ impl ProfileDir {
     pub fn renewing_marker(&self) -> PathBuf {
         self.dir.join(".ccp-renewing")
     }
+    /// Quelqu'un tient l'exclusif pour un instant (reprise, effacement) : voir `lock`.
+    pub fn passing_marker(&self) -> PathBuf {
+        self.dir.join(".ccp-passage")
+    }
     pub fn pending_journal(&self) -> PathBuf {
         self.dir.join(".ccp-pending")
     }

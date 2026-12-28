@@ -1,5 +1,12 @@
 # Nouveautés
 
+## 3.3.0
+
+- Ouvre plusieurs fenêtres sur le même compte. Sur l’ordinateur de quelqu’un d’autre, la connexion est effacée quand la dernière se ferme.
+- Lie un dossier à un compte avec `baluchon dossier` : `baluchon lancer` prend ensuite ce compte.
+- Retrouve tes conversations avec `baluchon conversations` et reprends-les avec `baluchon reprendre`, même avec un autre compte.
+- Le menu propose « Reprendre une conversation ».
+
 ## 3.2.0
 
 - Lance un compte et consulte ses quotas depuis le terminal. Tape `baluchon aide` pour voir les commandes.

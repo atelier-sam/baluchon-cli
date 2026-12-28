@@ -1017,8 +1017,19 @@ cc_trousseau_pret() { # cc_trousseau_pret <services, un par ligne>
 # sont traités mais le Trousseau a refusé une suppression (verrouillé ?) : des sessions
 # y restent, et ce code prime sur 1 ; 1 = autre échec.
 # Avec un nom de compte en argument : ce compte seulement (une autre fenêtre peut se servir des autres).
+# --derniere : un compte ouvert dans une AUTRE fenêtre est gardé (code 4), la dernière l'effacera ;
+# --fenetre <n> : la fenêtre qui se ferme, à ne pas compter. Seul le noyau sait compter les fenêtres :
+# sans lui (ou avant 3.3.0) on efface comme avant, mieux vaut se reconnecter que laisser un compte.
 cc_purge_sessions() {
-  local core_rc=0 seul="${1:-}"
+  local core_rc=0 seul="" derniere="" fenetre=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --derniere) derniere=1 ;;
+      --fenetre) fenetre="${2:-}"; shift ;;
+      *) seul="$1" ;;
+    esac
+    shift
+  done
   # Jamais sur une racine douteuse, ni à travers un lien : le noyau et le repli ci-dessous suivraient
   # `config` où qu'il mène (voir cc_racine_sure et cc_wipe).
   cc_racine_sure || { cc_warn "Racine d'effacement refusée ($ROOT) : rien n'est effacé."; return 1; }
@@ -1030,8 +1041,15 @@ cc_purge_sessions() {
     # dit chaque lien (config/<nom> est un lien symbolique…) ; le code retour n'est plus 0.
     rc=1
   else
-    ccp_core accounts purge ${seul:+"$seul"} >/dev/null 2>&1 || core_rc=$?
-    case "$core_rc" in 0) return 0 ;; 11) return 2 ;; esac
+    if [ -n "$derniere" ]; then
+      ccp_core accounts purge ${seul:+"$seul"} --derniere ${fenetre:+--fenetre "$fenetre"} >/dev/null 2>&1 || core_rc=$?
+      # 2 = option inconnue d'un noyau plus ancien.
+      if [ "$core_rc" = 2 ]; then core_rc=0; ccp_core accounts purge ${seul:+"$seul"} >/dev/null 2>&1 || core_rc=$?; fi
+    else
+      ccp_core accounts purge ${seul:+"$seul"} >/dev/null 2>&1 || core_rc=$?
+    fi
+    # 12 ne passe JAMAIS par le repli : il effacerait le compte gardé pour l'autre fenêtre.
+    case "$core_rc" in 0) return 0 ;; 11) return 2 ;; 12) return 4 ;; esac
   fi
   for d in "$ROOT"/config/*/; do
     [ -d "$d" ] || continue; cfg="${d%/}"

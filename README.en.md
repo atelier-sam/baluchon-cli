@@ -53,9 +53,13 @@ and `ccp1`. The last two prefer account `2`.
 
 | Command | Action |
 |---|---|
-| `baluchon lancer [account]` | Use the named account, otherwise the recommended one, then the default. |
+| `baluchon lancer [account]` | Use the named account. Without one: the folder's account, otherwise the recommended one, then the default, and say which. |
 | `baluchon ici` | Use this computer’s Claude session. Confirm ownership in the menu first. Guest computers are excluded. |
 | `baluchon comptes [--json]` | Show status, plan and quotas. |
+| `baluchon dossier` | Show the current folder's account and where it comes from. |
+| `baluchon dossier <account>` | Link this folder and its sub-folders to an account. `dossier oublier` removes the link, `dossier --liste` lists them all. |
+| `baluchon conversations [--tout] [--json]` | Conversations of this folder, across all accounts (`--tout`: every folder). |
+| `baluchon reprendre [id] [--avec account] [--oui]` | Resume a conversation (without an id: the latest one of the folder). |
 | `baluchon mode` | Show the current permissions. |
 | `baluchon maj` | Update Baluchon, then Claude stable. |
 | `baluchon diagnostic` | Check accounts against Claude. |
@@ -64,7 +68,12 @@ and `ccp1`. The last two prefer account `2`.
 Use `--` after `lancer` or `ici` to pass arguments to Claude, for example
 `baluchon lancer work -- -p "Summarize this folder"`. The launcher returns Claude’s exit code.
 
-On someone else’s computer, `lancer` deletes the connection of the account it used as soon as Claude closes.
+On someone else’s computer, `lancer` deletes the connection of the account it used as soon as the last
+window of that account closes. Several windows can use the same account at once.
+
+Resuming a conversation with another account copies it into that account, after you agree; the original
+stays, and the first message costs more. The computer's own account shows up (« cet ordinateur ») only
+on your own machine, and Baluchon never writes to it. Claude itself deletes conversations after 30 days.
 
 ## Permissions
 
@@ -110,8 +119,9 @@ in the menu, "Tout déconnecter" (disconnect everything).
 - **Find my accounts**: finds the Claude logins already on the computer and reconnects
   them cleanly inside the portable (one browser sign-in per account; credentials are never
   copied, a copy gets revoked). The signed-in email is checked.
-- **Launch the recommended account** (remaining headroom × plan) or another one; an
-  account already open elsewhere is not launched again.
+- **Launch the recommended account** (remaining headroom × plan) or another one, even if it
+  is already open in another window.
+- **Resume a conversation**: the ten latest, all folders, and Claude opens in the right folder.
 - **Tools** — Windows: tick-box software (winget, silent) with starter packs ("Essentiels d'un PC
   neuf", the ArtCraft suite…) that pre-tick the list, Microsoft Office of your choice
   (365, LTSC 2024/2021, Home…) in French, without a key ("not activated"); share this PC

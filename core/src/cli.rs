@@ -88,6 +88,15 @@ pub enum Cmd {
         #[arg(last = true)]
         args: Vec<OsString>,
     },
+    /// Un compte par dossier : lier, oublier, lister, choisir.
+    Folder {
+        #[command(subcommand)]
+        action: crate::folder::FolderCmd,
+    },
+    /// Les conversations du dossier courant, tous comptes confondus.
+    Conversations(crate::history::ListArgs),
+    /// Prépare la reprise d'une conversation, en la copiant dans un autre compte s'il le faut.
+    Resume(crate::history::ResumeArgs),
     /// Compare ce que lit baluchon-core avec `claude auth status` (détecte une divergence).
     Doctor {
         /// Un seul profil (sinon tous).
@@ -157,6 +166,12 @@ pub enum AccountsCmd {
     Purge {
         /// Un seul profil (sinon tous).
         profile: Option<String>,
+        /// Poste invité : garder les profils ouverts dans une autre fenêtre (code 12).
+        #[arg(long)]
+        derniere: bool,
+        /// Avec --derniere : la fenêtre qui se ferme, à ne pas compter.
+        #[arg(long, requires = "derniere", value_name = "ID")]
+        fenetre: Option<String>,
     },
     /// Email d'un profil (vide et code 3 s'il est inconnu).
     Email { profile: String },
@@ -232,7 +247,7 @@ fn parse_profile(s: &str) -> Result<Profile> {
     Profile::parse(s)
 }
 
-fn make_deps(env: &Env, ext: &Arc<dyn Extension>) -> Deps {
+pub(crate) fn make_deps(env: &Env, ext: &Arc<dyn Extension>) -> Deps {
     Deps {
         env: Arc::new(env.clone()),
         api: crate::api::Api::new(Arc::new(UreqHttp::new()), &env.api_base),
@@ -410,9 +425,15 @@ fn cmd_purge(
     ext: &Arc<dyn Extension>,
     root: &Root,
     profile: Option<&str>,
+    derniere: bool,
+    fenetre: Option<&str>,
 ) -> Result<i32> {
     let only = profile.map(parse_profile).transpose()?;
-    let r = purge::purge(env, &**ext, root, only.as_ref())?;
+    let r = if derniere {
+        purge::purge_if_last(env, &**ext, root, only.as_ref(), fenetre)?
+    } else {
+        purge::purge(env, &**ext, root, only.as_ref())?
+    };
     // 1re ligne = contrat historique ; les suivantes (stdout) sont le rapport.
     let mut text = format!(
         "Trousseau : {} session(s) retirée(s) pour {} profil(s).\n",
@@ -433,6 +454,11 @@ fn cmd_purge(
             "Attention : « {p} » purgé sans verrou ({why}) ; un renouvellement simultané pourrait réécrire des identifiants.\n"
         ));
     }
+    for p in &r.kept {
+        text.push_str(&format!(
+            "« {p} » est ouvert dans une autre fenêtre : sa connexion est gardée.\n"
+        ));
+    }
     for f in &r.failures {
         text.push_str(&format!("ÉCHEC : {f}\n"));
     }
@@ -441,7 +467,12 @@ fn cmd_purge(
         // 11 = tout est effacé, mais sans garantie qu'un processus encore vivant
         // (session ouverte, renouvellement bloqué, volume sans verrou) ne réécrive
         // des identifiants : le wizard ne doit pas annoncer « effacé » sans réserve.
-        Ok(if r.at_risk() { 11 } else { 0 })
+        // 12 = rien n'a échoué, mais au moins un profil est gardé pour une autre fenêtre.
+        Ok(match (r.kept.is_empty(), r.at_risk()) {
+            (false, _) => 12,
+            (true, true) => 11,
+            (true, false) => 0,
+        })
     } else {
         Err(CcpError::Internal(format!(
             "purge INCOMPLÈTE : {} élément(s) n'ont pas pu être effacés, des identifiants peuvent subsister (détail ci-dessus)",
@@ -525,10 +556,24 @@ pub fn dispatch_with(
             AccountsCmd::Status(a) => cmd_status(&env, &ext, &root, color, &a),
             AccountsCmd::Best => cmd_best(&env, &ext, &root),
             AccountsCmd::Discover(a) => cmd_discover(&env, &ext, &root, color, &a),
-            AccountsCmd::Purge { profile } => cmd_purge(&env, &ext, &root, profile.as_deref()),
+            AccountsCmd::Purge {
+                profile,
+                derniere,
+                fenetre,
+            } => cmd_purge(
+                &env,
+                &ext,
+                &root,
+                profile.as_deref(),
+                derniere,
+                fenetre.as_deref(),
+            ),
             AccountsCmd::Email { profile } => cmd_email(&root, &profile),
         },
         Cmd::Run { profile, args } => cmd_run(&env, &ext, &root, &profile, args),
+        Cmd::Folder { action } => crate::folder::run(&env, &ext, &root, action),
+        Cmd::Conversations(a) => crate::history::list(&env, &root, &a),
+        Cmd::Resume(a) => crate::history::resume(&env, &ext, &root, &a),
         Cmd::Doctor { profile } => cmd_doctor(&env, &ext, &root, profile.as_deref()),
         Cmd::Win { action } => crate::win::run(&env, &root, action),
         Cmd::Remote { action } => crate::remote::run(&env, &root, action),

@@ -28,8 +28,9 @@ restent hors ligne. La release vérifie que `BALUCHON_VERSION` correspond à Car
 Les raccourcis transmettent chaque argument. Sous Windows, `claude.cmd` réserve le
 bloc de désinstallation au menu sans argument.
 
-- `lancer` valide le nom avant toute création. Sans nom, la priorité est
-  `CC_PROFILE`, puis `accounts best` (cache local), puis `ACTIVE` ou `1`.
+- `lancer` valide le nom avant toute création. Sans nom, `folder pick` choisit (voir « Un compte
+  par dossier ») ; sans noyau : `CC_PROFILE`, puis le compte seul, puis `ACTIVE` ou `1`.
+- `dossier`, `conversations` et `reprendre` : voir « Lancement ».
 - `comptes` appelle `accounts status` en table ou JSON, `diagnostic` appelle `doctor`.
   `maj` exécute la mise à jour signée du lanceur puis celle de Claude stable.
 - `ici` exige le marqueur `trusted`. Le menu obtient l’adresse par
@@ -93,8 +94,65 @@ relancé sur ce compte ; il l'est dès que le jeton est frais. Un jeton d'accès
 
 ### Lancement
 
-`baluchon-core run <profil> --claude <bin> -- <args>` : verrou OS (`.ccp-session.lock`)
-— un compte déjà ouvert renvoie le code 5. C'est `claude` qui renouvelle sa propre session.
+`baluchon-core run <profil> --claude <bin> -- <args>` : verrous OS du profil. C'est `claude` qui
+renouvelle sa propre session.
+
+**Plusieurs fenêtres sur le même compte.** Qui prend quoi :
+
+| Qui | `.ccp-session.lock` | En plus |
+|---|---|---|
+| `run`, fenêtre ouverte | PARTAGÉ, toute la vie de Claude | `.ccp-fenetre-<id>.<pid>` en EXCLUSIF (une par fenêtre), posé AVANT de prendre le verrou |
+| `run`, première fenêtre, le temps de la reprise d'une extension | EXCLUSIF puis PARTAGÉ | marqueur `.ccp-passage` |
+| Renouvellement par une extension | EXCLUSIF (essai sans attente) | marqueur `.ccp-renewing` |
+| `accounts purge` | EXCLUSIF s'il l'obtient, sinon efface quand même et le dit (code 11) | marqueur `.ccp-passage` |
+| `accounts purge --derniere` | EXCLUSIF | efface seulement si aucune AUTRE fenêtre n'est ouverte, sinon code 12 |
+| Noyau d'avant 3.3.0 | EXCLUSIF | refusé (5) tant qu'une fenêtre est ouverte, et refuse les nôtres (5) |
+
+Un marqueur frais (30 s) veut dire « quelqu'un tient l'exclusif pour un instant » : `run` attend au
+lieu de refuser. Sans marqueur, un exclusif est une fenêtre d'un noyau d'avant : code 5.
+
+**Fenêtre fermée, tuée ou plantée.** Les verrous sont ceux du système : ils tombent avec le
+processus du noyau, et un fichier de fenêtre resté sur le disque sans verrou ne compte pas. Chez un
+invité, le menu et les commandes directes effacent avec `--derniere` (identifiant de fenêtre = celui
+du script, `BALUCHON_FENETRE`) : la dernière fenêtre efface, les autres laissent. Le guetteur d'une
+fenêtre disparue réessaie tant que le noyau répond 12, puis efface : aussi quand le script a été tué
+et que Claude tourne encore (on attend sa fin, on ne coupe pas la session). « Tout déconnecter » et
+« Partir » effacent tout, sessions ouvertes comprises.
+
+**Limites.** (a) Si tout est tué d'un coup, guetteurs compris (extinction, console Windows fermée avec
+une autre fenêtre encore ouverte puis extinction), rien n'efface avant le prochain « Quitter ».
+(b) Sans noyau, ou si le noyau est d'avant 3.3.0, l'effacement est celui d'avant : tout de suite, même
+si une autre fenêtre est ouverte. (c) Un volume qui ne sait pas verrouiller : idem. (d) Un noyau
+d'avant affiche « libre » pour un compte ouvert par le nouveau (affichage seulement : son
+renouvellement prend l'exclusif, donc échoue).
+
+### Un compte par dossier
+
+`folder show|set|forget|list|pick` (commande `baluchon dossier`). Liens dans `config/.dossiers`
+(`compte<TAB>chemin`, écriture atomique, mode 600), jamais dans le dossier de la personne. Un lien
+vaut pour les sous-dossiers, le plus précis gagne. Les dossiers se comparent par identité
+(périphérique et inode ; sous Windows, chemin canonique sans la casse) : lien symbolique, casse ou
+accents composés désignent le même. `pick` (« lancer » sans nom) : `CC_PROFILE`, dossier, compte
+seul, recommandé (cache local), défaut ; il dit sur la sortie d'erreur lequel et pourquoi. Un lien
+vers un compte supprimé est signalé puis ignoré.
+
+### Conversations
+
+`conversations [--all] [--json|--menu] [--machine]` et `resume [id] [--with c] [--yes] [--accord code]
+[--machine]` (commandes `baluchon conversations` et `reprendre`). Sources : `projects/` de chaque
+compte Baluchon (jamais à travers un lien), plus `~/.claude/projects` avec `--machine`, que le script
+ne pose que sur un poste `trusted`. **`~/.claude` n'est que lu.** Le nom de rangement est celui de
+Claude (tout ce qui n'est pas `[a-zA-Z0-9]` devient `-`, tronqué à 200 puis empreinte) ; le `cwd`
+écrit dans le fichier départage deux dossiers de même nom. Lecture bornée : début (titre, dossier,
+2 Mo au plus), fin (date du dernier message, 128 Ko puis 8 Mo). Sans date lisible, celle du fichier.
+Illisible ou tronqué : ignoré et compté. Le format est interne à Claude : il peut changer.
+
+Reprise dans un autre compte : copie de `<id>/` (sous-agents) puis de `<id>.jsonl` (temporaire,
+relu, renommé), l'original reste. La copie porte la date du jour, sinon le ménage de Claude (30 jours)
+la supprimerait. Une copie plus récente n'est jamais écrasée. Le noyau ne pose pas de question : il
+répond `action<TAB>demander` avec un code (`copier`, `remplacer`, `remplacer-perte`, `ecraser`), le
+script demande et rappelle avec `--accord <code>`, le noyau revérifie. `--yes` vaut pour `copier` et
+`remplacer`, jamais pour une perte.
 
 ## Éditions et couture `Extension`
 
@@ -506,11 +564,12 @@ et `Claude.command`.
 ## Poste invité
 
 Le marqueur `config/.hosts/<hôte>` (`trusted` | `guest`) est demandé à la 1re
-ouverture sur tout système. En quittant un poste `guest` : `accounts purge`
+ouverture sur tout système. En quittant un poste `guest` : `accounts purge --derniere`
 (Trousseau + identifiants en fichier, journal, réservation, sauvegardes,
 temporaires) sous le verrou du profil. Codes : 0 = effacé ; 11 = effacé mais une
 session ou un renouvellement encore vivant pourrait réécrire (le wizard demande
-de la fermer et efface une 2e fois) ; 10 = échec, fichiers nommés. `remote` purge
+de la fermer et efface une 2e fois) ; 12 = un compte est ouvert dans une autre fenêtre, sa
+connexion est gardée (voir « Lancement ») ; 10 = échec, fichiers nommés. `remote` purge
 aussi les jetons Cloudflare Access de cet hôte.
 
 ## exFAT, noexec

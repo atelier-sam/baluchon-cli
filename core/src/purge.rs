@@ -46,6 +46,8 @@ pub struct PurgeReport {
     pub unlocked: Vec<(String, String)>,
     /// Tout ce qui n'a PAS pu être effacé : `(ce qui, pourquoi)`. Vide = purge complète.
     pub failures: Vec<String>,
+    /// « Dernière fenêtre » seulement : profils gardés, une autre fenêtre les utilise.
+    pub kept: Vec<String>,
 }
 
 impl PurgeReport {
@@ -68,6 +70,30 @@ pub fn purge(
     ext: &dyn Extension,
     root: &Root,
     only: Option<&Profile>,
+) -> Result<PurgeReport> {
+    purge_scope(env, ext, root, only, &|pd| lock::acquire_for_purge(pd))
+}
+
+/// L'effacement automatique d'un poste invité : un profil ouvert dans une autre fenêtre que
+/// `window` est GARDÉ (`kept`), la dernière fenêtre l'effacera. Voir `lock::acquire_for_last_window`.
+pub fn purge_if_last(
+    env: &Env,
+    ext: &dyn Extension,
+    root: &Root,
+    only: Option<&Profile>,
+    window: Option<&str>,
+) -> Result<PurgeReport> {
+    purge_scope(env, ext, root, only, &|pd| {
+        lock::acquire_for_last_window(pd, window)
+    })
+}
+
+fn purge_scope(
+    env: &Env,
+    ext: &dyn Extension,
+    root: &Root,
+    only: Option<&Profile>,
+    acquire: &dyn Fn(&ProfileDir) -> PurgeLock,
 ) -> Result<PurgeReport> {
     let mut report = PurgeReport::default();
     // Un LIEN n'est jamais suivi : `config/` redirigé, ou `config/pro -> ~/.claude`,
@@ -109,7 +135,12 @@ pub fn purge(
         }
         // Le garde vit jusqu'à la fin de l'itération : fichiers ET Trousseau sont
         // effacés verrou en main.
-        let _guard = match lock::acquire_for_purge(&pd) {
+        let _guard = match acquire(&pd) {
+            PurgeLock::OpenElsewhere => {
+                report.profiles -= 1;
+                report.kept.push(name.to_string());
+                continue;
+            }
             PurgeLock::Held(g) => Some(g),
             PurgeLock::NoFolder => None,
             PurgeLock::SessionOpen => {

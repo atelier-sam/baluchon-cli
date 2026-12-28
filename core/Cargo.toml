@@ -1,9 +1,9 @@
 [package]
 name = "baluchon-core"
-# Version de la release du produit (tag `v3.2.0`) : `about --json` et `doctor` la lisent
+# Version de la release du produit (tag `v3.3.0`) : `about --json` et `doctor` la lisent
 # ici, une seule source. `scripts/release.sh` refuse la release si le tag et cette ligne
 # divergent. Le contrat de la ligne de commande (`CONTRACT`, cli.rs) est un autre compteur.
-version = "3.2.0"
+version = "3.3.0"
 edition = "2021"
 # File::try_lock (flock / LockFileEx) est stable depuis Rust 1.89 : on évite une
 # dépendance (fs4) pour le verrou de session.
@@ -47,6 +47,9 @@ toml = { version = "1.2.1", default-features = false, features = ["parse", "serd
 # crate à part pour que d'autres programmes l'utilisent sans tirer TLS ni clap. `win/winget.rs`
 # et `win/catalog.rs` en sont la façade ; `cargo deny` du noyau couvre aussi son arbre.
 baluchon-winget = { path = "../winget" }
+# Titres de conversations : texte venu d'ailleurs, rendu sûr à afficher. Sans dépendance, et déjà
+# liée par le moteur winget.
+baluchon-texte = { path = "../texte" }
 # Archives des outils téléchargés (cloudflared .tgz, OpenSSH .zip) : en Rust pur,
 # car tar/unzip du système sont absents ou différents selon l'OS du PC client.
 flate2 = "1.1.11"
