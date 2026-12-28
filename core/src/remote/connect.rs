@@ -52,6 +52,8 @@ pub struct Prepared {
     pub proxy: ProxyEnv,
     pub target: Target,
     pub cloudflared: Installed,
+    /// Adresse jointe directement, sans le tunnel (`tailscale::route`).
+    pub via: Option<String>,
 }
 
 fn io_err(what: &str, e: std::io::Error) -> CcpError {
@@ -198,6 +200,7 @@ pub fn prepare(
         proxy,
         target,
         cloudflared: installed,
+        via: None,
     })
 }
 
@@ -313,14 +316,15 @@ pub fn parse_sessions(stdout: &str) -> Vec<Session> {
 
 // -------------------------------------------------------------------- lancement
 
-fn destination(t: &Target) -> OsString {
-    format!("{}@{}", t.user, t.host).into()
+fn destination(p: &Prepared) -> OsString {
+    let host = p.via.as_deref().unwrap_or(&p.target.host);
+    format!("{}@{host}", p.target.user).into()
 }
 
 pub fn connect_args(p: &Prepared, session: Option<&str>, force_tty: bool) -> Result<Vec<OsString>> {
     let mut a = vec![OsString::from(if force_tty { "-tt" } else { "-t" })];
     a.extend(p.options.iter().cloned());
-    a.push(destination(&p.target));
+    a.push(destination(p));
     a.push(remote_connect_command(session)?.into());
     Ok(a)
 }
@@ -329,7 +333,7 @@ pub fn sessions_args(p: &Prepared) -> Vec<OsString> {
     // Pas de `-t` : la sortie est lue par baluchon-core, pas affichée dans un terminal.
     let mut a = vec![OsString::from("-T")];
     a.extend(p.options.iter().cloned());
-    a.push(destination(&p.target));
+    a.push(destination(p));
     a.push(remote_sessions_command().into());
     a
 }
@@ -421,7 +425,8 @@ const DELAI_CONNEXION_ACCESS: Duration = Duration::from_secs(600);
 /// `run::sig::install` : un HUP/TERM pendant la connexion est noté (le noyau ne meurt pas avant l'effacement), et
 /// Ctrl+C va à cloudflared (qui le reçoit par défaut), plus au noyau.
 fn preconnexion_access(p: &Prepared) -> Result<()> {
-    if std::env::var_os("CCP_SANS_PRECONNEXION").is_some_and(|v| v == "1") {
+    // Le chemin direct ne passe pas par Access : aucun jeton à demander.
+    if p.via.is_some() || std::env::var_os("CCP_SANS_PRECONNEXION").is_some_and(|v| v == "1") {
         return Ok(());
     }
     let application = format!("https://{}", p.target.host);

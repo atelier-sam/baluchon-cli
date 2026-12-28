@@ -380,6 +380,15 @@ les jetons Cloudflare Access (`remote forget-access`), puis supprime le dossier 
   label = com.example.baluchon-mac-tunnel        # LaunchAgent du tunnel, côté Mac
   ```
   La clé d'hôte du profil ne s'applique qu'à l'hôte du profil.
+- **Tailscale déjà là** (facultatif) : une ligne `tailscale = <nom ou adresse>` dans le profil. Avant
+  `remote connect` et `remote sessions`, le noyau attend au plus 400 ms la bannière ssh de cette
+  adresse ; si elle répond, ssh s'y connecte sans le proxy, avec `HostKeyAlias=<hôte du profil>` et
+  `StrictHostKeyChecking=yes` : **la clé d'hôte attendue est la même sur les deux chemins**, et aucune
+  n'est apprise par celui-ci. Sinon, Cloudflare comme avant. Une ligne sur la sortie d'erreur dit le
+  chemin ; sans la clé `tailscale`, ou sur un poste invité, rien ne change et rien n'est dit. Restent
+  sur Cloudflare : `--forget`, `remote share`, et `--identity` : **la clé des agents n'est admise que
+  depuis `127.0.0.1`** (`from=` posé par `setup-mac`), ce que donne le tunnel et pas Tailscale ; elle
+  n'est pas élargie. Baluchon n'installe pas Tailscale et ne s'y connecte pas.
 - **Partage d'un PC Windows** (`remote share`, non éprouvé sur Windows) : sshd
   portable temporaire sur 127.0.0.1, clés seules, tunnel retour vers le Mac,
   Job Object kill-on-close, tout retiré à la sortie.

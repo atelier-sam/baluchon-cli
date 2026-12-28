@@ -46,6 +46,8 @@ pub struct RawConf {
     pub host_key_type: Option<String>,
     pub host_key: Option<String>,
     pub label: Option<String>,
+    /// Nom ou adresse Tailscale de la même machine (`tailscale::route`).
+    pub tailscale: Option<String>,
 }
 
 /// Message du public quand aucun Mac n'est configuré : il propose la mise en place pour
@@ -175,6 +177,9 @@ pub fn parse_conf(text: &str, source: &str) -> Result<RawConf> {
                 }
                 conf.label = Some(v.to_string());
             }
+            // Facultative, jugée au moment de s'en servir : une adresse mal écrite ne doit pas
+            // fermer le chemin par Cloudflare.
+            "tailscale" => conf.tailscale = Some(v.to_string()),
             // Clé inconnue : ignorée, pour qu'une conf plus récente reste lisible.
             _ => {}
         }
@@ -612,6 +617,7 @@ mod tests {
             host_key_type: Some("ssh-ed25519".into()),
             host_key: Some(KEY.into()),
             label: None,
+            tailscale: None,
         };
         // Même hôte (casse comprise) : la clé suit.
         assert!(resolve(Some("mac.example.com"), None, conf())

@@ -26,6 +26,7 @@ pub mod pins;
 pub mod quote;
 pub mod setup_mac;
 pub mod share;
+pub mod tailscale;
 
 use crate::cli::out;
 use crate::env::Env;
@@ -165,9 +166,12 @@ fn cmd_forget_access(env: &Env, root: &Root, a: &ForgetAccessArgs) -> Result<i32
 
 /// Cible et options de connexion : arguments > `config/remote.conf`. Sans l'un ni l'autre,
 /// refus net (`conf::NO_MAC`) : aucun hôte par défaut.
-fn link(root: &Root, a: &LinkArgs) -> Result<(Target, Common)> {
+/// Le troisième élément : l'adresse Tailscale du profil, seulement quand on vise SA machine.
+fn link(root: &Root, a: &LinkArgs) -> Result<(Target, Common, Option<String>)> {
     let raw = conf::load(root)?;
+    let (conf_host, tailscale) = (raw.host.clone(), raw.tailscale.clone());
     let target = conf::resolve(a.host.as_deref(), a.user.as_deref(), raw)?;
+    let tailscale = tailscale.filter(|_| conf_host.as_deref() == Some(target.host.as_str()));
     if let Some(id) = &a.identity {
         if !id.is_file() {
             return Err(CcpError::Usage(format!(
@@ -182,7 +186,16 @@ fn link(root: &Root, a: &LinkArgs) -> Result<(Target, Common)> {
             identity: a.identity.clone(),
             accept_new_host_key: a.accept_new_host_key,
         },
+        tailscale,
     ))
+}
+
+/// Le chemin direct s'est mal passé : on ne bascule pas tout seul (une clé d'hôte refusée ne se
+/// contourne pas), on dit comment revenir.
+fn hint_direct(prepared: &Prepared, code: i32) {
+    if code == 255 && prepared.via.is_some() {
+        eprintln!("baluchon-core : pour repasser par Cloudflare, retire la ligne « tailscale » de config/remote.conf.");
+    }
 }
 
 fn deps<'a>(env: &'a Env, fetch: &'a UreqFetch) -> Deps<'a> {
@@ -243,21 +256,26 @@ fn after_connection(env: &Env, root: &Root, host: &str, forget: bool) {
 }
 
 fn cmd_connect(env: &Env, root: &Root, a: ConnectArgs) -> Result<i32> {
-    let (target, common) = link(root, &a.link)?;
+    let (target, common, direct) = link(root, &a.link)?;
     let host = target.host.clone();
-    let prepared = prepare(env, root, target, &common, false)?;
+    let mut prepared = prepare(env, root, target, &common, false)?;
+    tailscale::route(root, direct.as_deref(), &common, a.link.forget, &mut prepared);
     let ran = connect::run_interactive(&prepared, a.session.as_deref());
     after_connection(env, root, &host, a.link.forget);
-    connect::map_exit(ran?)
+    let code = ran?;
+    hint_direct(&prepared, code);
+    connect::map_exit(code)
 }
 
 fn cmd_sessions(env: &Env, root: &Root, a: &LinkArgs) -> Result<i32> {
-    let (target, common) = link(root, a)?;
+    let (target, common, direct) = link(root, a)?;
     let host = target.host.clone();
-    let prepared = prepare(env, root, target, &common, true)?;
+    let mut prepared = prepare(env, root, target, &common, true)?;
+    tailscale::route(root, direct.as_deref(), &common, a.forget, &mut prepared);
     let ran = connect::run_capture(&prepared);
     after_connection(env, root, &host, a.forget);
     let (code, stdout) = ran?;
+    hint_direct(&prepared, code);
     match code {
         0 => {
             let sessions = connect::parse_sessions(&stdout);
@@ -289,7 +307,7 @@ fn cmd_share(env: &Env, root: &Root, a: ShareArgs) -> Result<i32> {
             "« remote share » ne fonctionne que sous Windows (cet ordinateur ne l'est pas)".into(),
         ));
     }
-    let (target, common) = link(root, &a.link)?;
+    let (target, common, _) = link(root, &a.link)?;
     let host = target.host.clone();
 
     if cfg!(windows) && !a.no_elevate && !a.elevated && !crate::win::elevate::is_elevated() {
