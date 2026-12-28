@@ -1112,8 +1112,10 @@ if [ ! -f "$GUMBIN" ]; then
   if mode_absent && [ "$(mode_lire)" = demander ]; then mode_ecrire demander || exit 1; fi
   # Chez un invité, cette fenêtre efface aussi en sortant : une autre a pu lui laisser le compte.
   invite_armer
-  launch profil "$(cc_active_profile)"
-  exit $?
+  rc=0; launch profil "$(cc_active_profile)" || rc=$?
+  # Refus d'un noyau d'avant 3.3.0 : même règle que dans ouvrir_claude, l'autre fenêtre effacera.
+  if [ "$rc" = 5 ] && [ -n "${CORE:-}" ] && [ -z "${CC_CORE_33:-}" ]; then invite_desarmer; fi
+  exit "$rc"
 fi
 clear 2>/dev/null || true
 cc_ensure_binary

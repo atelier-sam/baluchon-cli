@@ -1101,6 +1101,9 @@ cc_purge_sessions() {
   # Une session qui reste au Trousseau est dite à part (3) : le remède n'est pas le même (déverrouiller),
   # et les fichiers, eux, ont été traités.
   [ "$trk" = 0 ] || return 3
+  # Demandé pour UN compte et gardé : 4, même si un lien voisin a mis rc à 1. Sinon le guetteur l'abandonnerait, et
+  # sa connexion resterait ici après la fermeture de l'autre fenêtre.
+  if [ -n "$seul" ] && [ -n "$garde" ]; then return 4; fi
   if [ "$rc" = 0 ]; then
     [ -z "$garde" ] || return 4
     [ -z "$risque" ] || return 2
